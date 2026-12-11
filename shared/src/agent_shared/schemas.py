@@ -123,6 +123,7 @@ class AnaliseEspecialistaOutput(BaseModel):
     acoes_imediatas: list[str] = Field(default_factory=list)
     acoes_preventivas: list[str] = Field(default_factory=list)
     referencias: list[str] = Field(default_factory=list, description="Links docs, runbooks")
+    origem_analise: str | None = Field(default=None, description="Origem da análise (ex: LLM ou fallback estático)")
     timestamp_analise: datetime = Field(default_factory=_agora_utc)
     agente: Literal[AgenteRole.ESPECIALISTA] = AgenteRole.ESPECIALISTA
     classificacao_id: str | None = None
@@ -138,6 +139,7 @@ class HandoffPayload(BaseModel):
     solucao_sugerida: str | None = None
     acoes_imediatas: list[str] = Field(default_factory=list)
     referencias: list[str] = Field(default_factory=list)
+    origem_analise: str | None = None
     labels: list[str] = Field(default_factory=list)
     assignees: list[str] = Field(default_factory=list)
     timestamp_handoff: datetime = Field(default_factory=_agora_utc)

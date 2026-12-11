@@ -83,16 +83,16 @@ class TestHandoffSeguranca:
             resultado = agent._enviar_google_chat(payload)
 
         assert resultado["status"] == "success"
-        widgets = post.call_args.kwargs["json"]["cardsV2"][0]["card"]["sections"][0]["widgets"]
-        texto_desc = widgets[0]["textParagraph"]["text"]
-        texto_acoes = widgets[1]["textParagraph"]["text"]
-        texto_refs = widgets[2]["textParagraph"]["text"]
+        secoes = post.call_args.kwargs["json"]["cardsV2"][0]["card"]["sections"]
+        por_header = {s["header"]: s["widgets"] for s in secoes}
+        texto_diag = "\n".join(w["textParagraph"]["text"] for w in por_header["Diagnóstico SRE"])
+        texto_evidencia = por_header["Evidência (log sanitizado)"][0]["textParagraph"]["text"]
 
-        # Descrição e ação escapadas
-        assert "&lt;a href=&#x27;https://evil.example&#x27;&gt;" in texto_desc
-        assert "&lt;b&gt;check&lt;/b&gt;" in texto_acoes
+        # Evidência e ação escapadas
+        assert "&lt;a href=&#x27;https://evil.example&#x27;&gt;" in texto_evidencia
+        assert "&lt;b&gt;check&lt;/b&gt;" in texto_diag
         # javascript: não vira âncora clicável
-        assert 'href="javascript:' not in texto_refs
-        assert "javascript:alert(1)" in texto_refs
+        assert 'href="javascript:' not in texto_diag
+        assert "javascript:alert(1)" in texto_diag
         # https válido vira âncora com atributos escapados
-        assert '<a href="https://docs.example/runbook?a=1&amp;b=&quot;x&quot;">' in texto_refs
+        assert '<a href="https://docs.example/runbook?a=1&amp;b=&quot;x&quot;">' in texto_diag

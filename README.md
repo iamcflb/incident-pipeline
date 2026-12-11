@@ -275,6 +275,13 @@ Para ambientes geridos por Argo CD ou Flux, use o chart em [`charts/incident-pip
 
 ---
 
+### Documentação operacional
+
+- [Guia de uso](docs/guia-de-uso.md): como enviar logs, ler os artefatos e entregar.
+- [incident-pipeline-cli](docs/operacao/incident-pipeline-cli.md): configura LLM e webhooks no Secret, com teste antes de gravar, e valida as fontes (`doctor`, `check-sources`).
+- [Teste ponta a ponta no microk8s local](docs/operacao/teste-e2e-microk8s-local.md): topologia, passos com alertas reais, verificação e tabela de problemas conhecidos.
+- [Backlog](docs/backlog.md): pendências abertas e entregas por ciclo.
+
 ## ⚙️ Configuração
 
 ### Variáveis de Ambiente (por agente)

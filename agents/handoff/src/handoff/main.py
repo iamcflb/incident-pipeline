@@ -164,6 +164,7 @@ class HandoffAgent:
             causa_raiz=analise.causa_raiz if analise else None,
             solucao_sugerida=analise.solucao_sugerida if analise else None,
             acoes_imediatas=analise.acoes_imediatas if analise else [],
+            origem_analise=analise.origem_analise if analise else None,
             labels=labels,
             assignees=assignees,
             classificacao_id=getattr(classificacao, "limpo_id", None),
@@ -341,28 +342,95 @@ class HandoffAgent:
         # Cortamos o texto com folga e deixamos o resto no payload salvo em disco.
         # Google Chat interpreta um subconjunto de HTML em textParagraph; escapar
         # evita injection de markup/links maliciosos vindos do log ou do LLM.
-        widgets = [
-            {"textParagraph": {"text": html.escape(payload.descricao[:6000], quote=True)}}
-        ]
-        if payload.acoes_imediatas:
-            widgets.append({
-                "textParagraph": {
-                    "text": "".join(
-                        f"• {html.escape(a, quote=True)}<br>"
-                        for a in payload.acoes_imediatas[:10]
-                    )
+        # Monta card nativo Google Chat Cards v2 (HTML subset seguro, sem Markdown cru nem duplicação)
+        def _esc(texto: str) -> str:
+            return html.escape(texto, quote=True)
+
+        widgets_resumo: list[dict[str, Any]] = [
+            {
+                "decoratedText": {
+                    "topLabel": "Domínio / Severidade",
+                    "text": f"<b>{_esc(payload.dominio.value.upper())}</b> · {_esc(payload.severidade.value.upper())}",
                 }
+            }
+        ]
+        if payload.assignees:
+            widgets_resumo.append({
+                "decoratedText": {
+                    "topLabel": "Responsáveis",
+                    "text": _esc(", ".join(payload.assignees)),
+                }
+            })
+        if payload.classificacao_id:
+            widgets_resumo.append({
+                "decoratedText": {
+                    "topLabel": "Pipeline ID",
+                    "text": _esc(payload.classificacao_id),
+                }
+            })
+        if payload.origem_analise:
+            widgets_resumo.append({
+                "decoratedText": {
+                    "topLabel": "Origem da análise",
+                    "text": _esc(payload.origem_analise),
+                }
+            })
+
+        secoes: list[dict[str, Any]] = [
+            {"header": "Resumo", "widgets": widgets_resumo}
+        ]
+
+        widgets_diag: list[dict[str, Any]] = []
+        if payload.causa_raiz:
+            widgets_diag.append({
+                "textParagraph": {
+                    "text": f"<b>Causa raiz provável</b><br>{_esc(payload.causa_raiz)}"
+                }
+            })
+        if payload.solucao_sugerida:
+            widgets_diag.append({
+                "textParagraph": {
+                    "text": f"<b>Solução sugerida</b><br>{_esc(payload.solucao_sugerida)}"
+                }
+            })
+        if payload.acoes_imediatas:
+            itens = "<br>".join(
+                f"{idx}. {_esc(a)}"
+                for idx, a in enumerate(payload.acoes_imediatas[:10], start=1)
+            )
+            widgets_diag.append({
+                "textParagraph": {"text": f"<b>Ações imediatas</b><br>{itens}"}
             })
         if payload.referencias:
             linhas_ref = []
             for ref in payload.referencias[:5]:
-                ref_segura = html.escape(ref, quote=True)
+                ref_segura = _esc(ref)
                 parsed = urlparse(ref)
                 if parsed.scheme in ("http", "https") and parsed.netloc:
-                    linhas_ref.append(f'<a href="{ref_segura}">{ref_segura}</a><br>')
+                    linhas_ref.append(f'<a href="{ref_segura}">{ref_segura}</a>')
                 else:
-                    linhas_ref.append(f"{ref_segura}<br>")
-            widgets.append({"textParagraph": {"text": "".join(linhas_ref)}})
+                    linhas_ref.append(ref_segura)
+            widgets_diag.append({
+                "textParagraph": {
+                    "text": f"<b>Referências</b><br>{'<br>'.join(linhas_ref)}"
+                }
+            })
+        if widgets_diag:
+            secoes.append({"header": "Diagnóstico SRE", "widgets": widgets_diag})
+
+        # Extrai apenas o trecho sanitizado (sem repetir headers Markdown) em seção colapsável
+        evidencia = payload.descricao
+        if "```" in evidencia:
+            partes = evidencia.split("```")
+            if len(partes) >= 2 and partes[1].strip():
+                evidencia = partes[1].strip()
+        evidencia_segura = _esc(evidencia[:2500]).replace("\n", "<br>")
+        secoes.append({
+            "header": "Evidência (log sanitizado)",
+            "collapsible": True,
+            "uncollapsibleWidgetsCount": 0,
+            "widgets": [{"textParagraph": {"text": evidencia_segura}}],
+        })
 
         mensagem: dict[str, Any] = {
             "cardsV2": [{
@@ -374,10 +442,7 @@ class HandoffAgent:
                             f"{payload.dominio.value} · {payload.severidade.value}"
                         ),
                     },
-                    "sections": [{
-                        "header": "Incidente",
-                        "widgets": widgets,
-                    }],
+                    "sections": secoes,
                 },
             }]
         }

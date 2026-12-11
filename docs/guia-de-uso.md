@@ -166,6 +166,7 @@ O `pipeline_id` é o mesmo em todos — é o que permite juntar as etapas.
   "acoes_imediatas": ["Reiniciar scheduler/webserver", "..."],
   "acoes_preventivas": ["Monitorar airflow proativamente", "..."],
   "referencias": ["https://runbooks.interno/airflow-scheduler-down"],
+  "origem_analise": "fallback estático (KB)",
   "timestamp_analise": "2026-12-11T01:10:43.654659",
   "agente": "especialista",
   "classificacao_id": "pipe-20261211011042237-c56bd594fca7-0001"
@@ -176,6 +177,11 @@ Com `USAR_LLM=false` (default em dev) a análise vem de uma base de
 conhecimento estática por domínio — é útil como ponto de partida, **não** é
 diagnóstico real do seu incidente. Com `USAR_LLM=true` e chave configurada, o
 modelo analisa o log de fato.
+
+O campo `origem_analise` diz qual caminho gerou o texto: `LLM (<modelo>)` ou
+`fallback estático (KB)`. O card do Google Chat mostra o mesmo valor em
+**Origem da análise**. Se o LLM falhar, o especialista registra `Erro no LLM` no
+log e cai no fallback, então o campo acompanha o que realmente aconteceu.
 
 ### 4.3 `*.record.json`
 

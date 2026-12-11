@@ -45,7 +45,12 @@ def formatar_alertmanager(payload: dict[str, Any]) -> tuple[str, int]:
         )
         nome = labels.get("alertname", "unknown")
         sev = labels.get("severity", "warning")
-        status = alerta.get("status", payload.get("status", "firing"))
+        raw_status = alerta.get("status", payload.get("status", "firing"))
+        if isinstance(raw_status, dict):
+            estado = str(raw_status.get("state", "firing"))
+            status = "firing" if estado == "active" else estado
+        else:
+            status = str(raw_status)
         resumo = annotations.get("summary") or annotations.get("description") or ""
         pares_labels = " ".join(f"{k}={v}" for k, v in sorted(labels.items()))
         linhas.append(f"[{status.upper()}] {nome} severity={sev} {pares_labels}")

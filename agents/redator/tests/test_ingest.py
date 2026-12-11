@@ -111,3 +111,25 @@ class TestIngestHttp:
         conteudo = (in_dir / dados["file"]).read_text(encoding="utf-8")
         assert "KubePodCrashLooping" in conteudo
         assert "CrashLoopBackOff" in conteudo
+
+    def test_alertmanager_aceita_status_dict_api_v2(self, server):
+        """Aceita formato /api/v2/alerts onde alert.status é dict {'state': 'active'}."""
+        base_url, in_dir = server
+        payload = {
+            "status": "firing",
+            "alerts": [
+                {
+                    "status": {"state": "active", "inhibitedBy": [], "silencedBy": []},
+                    "labels": {"alertname": "TargetDown", "severity": "warning"},
+                    "annotations": {"summary": "Alvo indisponível"},
+                }
+            ],
+        }
+        status, dados = _post(
+            f"{base_url}/alerts/alertmanager",
+            json.dumps(payload).encode("utf-8"),
+            token="segredo-ingest",
+        )
+        assert status == 202
+        conteudo = (in_dir / dados["file"]).read_text(encoding="utf-8")
+        assert "[FIRING] TargetDown" in conteudo

@@ -418,8 +418,8 @@ class TestGoogleChat:
         assert titulo.count("🟠") == 1
         assert "AIRFLOW" in titulo
         # conteúdo do incidente precisa chegar
-        widgets = json.dumps(corpo["cardsV2"][0]["card"]["sections"][0]["widgets"])
-        assert "DAG failed" in widgets
+        secoes = json.dumps(corpo["cardsV2"][0]["card"]["sections"])
+        assert "DAG failed" in secoes
 
     def test_http_nao_200_vira_error(self, agent):
         with patch("requests.post") as post:

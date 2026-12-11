@@ -171,6 +171,32 @@ Meta: 80% nos quatro agentes.
 
 ---
 
+## P3 — operação e validação em ambiente real (2026-12-11)
+
+### Entregue nesta rodada
+
+- **Validação ponta a ponta no microk8s local** com alertas reais do Alertmanager de HML (`POST /alerts/alertmanager` via `port-forward` somente leitura). Runbook em [operacao/teste-e2e-microk8s-local.md](operacao/teste-e2e-microk8s-local.md).
+- **LLM real via OpenRouter** (`nvidia/nemotron-3-ultra-550b-a55b:free`), com a análise saindo do modelo e não do fallback estático. Resiliência a modelos de raciocínio: `<think>`, cercas ` ```json `, `response_format` com repetição sem o parâmetro (`6c3703b`).
+- **Origem da análise visível:** campo `origem_analise` em `AnaliseEspecialistaOutput` e `HandoffPayload`, exibido no card como **Origem da análise** (`4079888`).
+- **Prompt SRE:** `solucao_sugerida` separada de `acoes_imediatas`, sem placeholders (`<host>`), sem nomes ou seletores inventados (`488e128`, `4079888`).
+- **Ingest com status dict:** `/api/v2/alerts` do Alertmanager devolve `status` como objeto; normalizado para `firing` (`6e563ca`).
+- **`incident-pipeline-cli`:** `doctor`, `set-llm`, `set-webhook` e `check-sources`, com teste antes de gravar no Secret. Referência em [operacao/incident-pipeline-cli.md](operacao/incident-pipeline-cli.md) (`9e3db4a`).
+
+### Abertos
+
+- **B-13 · Enriquecer a análise com logs do pod.** Hoje o LLM só vê o alerta. Próximo passo: buscar os últimos logs do pod (Loki ou `pods/log` com RBAC read-only e allowlist de namespace) e passar pelo Redator **antes** de enviar ao modelo. Pré-requisito: B-14.
+- **B-14 · Política de dados para LLM externo.** Definir o que pode sair da rede (conteúdo sanitizado do alerta) e se o provedor é aceito. Bloqueia o uso com alertas reais de produção.
+- **B-15 · Timeout explícito no cliente LLM.** Hoje vale o padrão do SDK (10 min). Definir um limite curto (ex.: 60 s) e uma tentativa, para cair no fallback em vez de travar a fila.
+- **B-16 · Monitorar a própria ferramenta.** Alertas no Prometheus sobre `agent_pipeline_failures_total > 0` e `agent_pipeline_retry_pending > 0` por mais de N minutos. Depende de o `ServiceMonitor` estar ativo no cluster alvo.
+- **B-17 · Configuração centralizada.** Hoje a configuração se espalha por envs, Secret e values do Helm. Evolução: um `pipeline-config` único (ConfigMap para o não secreto, Secret para credenciais), com o `doctor` rodando também dentro do cluster.
+
+### Fora de escopo nesta rodada
+
+- Push para o repositório upstream `iamcflb/incident-pipeline` e tag `v0.2.0`: dependem de decisão explícita.
+- `docs/` e `ops/` de outras sessões podem citar namespaces e caminhos antigos (ex.: `agent-system`). A referência atual é o namespace `incident-pipeline`.
+
+---
+
 ## Fora de escopo deste ciclo (Fase 2)
 
 - Streaming no Redator para logs >50 MB.

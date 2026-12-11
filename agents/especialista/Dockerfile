@@ -11,7 +11,7 @@ ENV PATH="/opt/venv/bin:$PATH"
 
 COPY shared ./shared/
 COPY agents/especialista ./agents/especialista/
-RUN pip install --no-cache-dir ./shared ./agents/especialista
+RUN pip install --no-cache-dir ./shared "./agents/especialista[llm]"
 
 # ---- Runtime ----
 FROM python:3.11-slim
