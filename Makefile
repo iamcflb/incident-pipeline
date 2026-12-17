@@ -61,12 +61,10 @@ checar-contexto:
 		exit 1; \
 	fi
 
-# Registry e tag das imagens de dev. O overlay dev aponta para
-# localhost:5000 (`k8s/overlays/dev/kustomization.yaml`); o addon `registry`
-# do microk8s usa 32000. Ops/COMO-RETOMAR.md documenta o 5000 como o caminho
-# deste ambiente — mantido como default para `make docker-build` e
-# `make docker-push` casarem com o que o cluster puxa.
-REGISTRY ?= localhost:5000
+# Registry e tag das imagens de dev. O addon `registry` do microk8s escuta em
+# localhost:32000 (NodePort); o overlay dev aponta para lá. O 5000 era o default
+# histórico e NÃO existe neste cluster — `docker push localhost:5000/...`.
+REGISTRY ?= localhost:32000
 TAG ?= dev
 
 # ===================== Installation =====================

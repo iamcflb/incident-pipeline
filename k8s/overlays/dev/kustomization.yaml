@@ -74,19 +74,19 @@ configMapGenerator:
   - jira-project-key=INC
 images:
 - name: agent-ingest
-  newName: localhost:5000/agent-redator
+  newName: localhost:32000/agent-redator
   newTag: dev
 - name: agent-redator
-  newName: localhost:5000/agent-redator
+  newName: localhost:32000/agent-redator
   newTag: dev
 - name: agent-triador
-  newName: localhost:5000/agent-triador
+  newName: localhost:32000/agent-triador
   newTag: dev
 - name: agent-especialista
-  newName: localhost:5000/agent-especialista
+  newName: localhost:32000/agent-especialista
   newTag: dev
 - name: agent-handoff
-  newName: localhost:5000/agent-handoff
+  newName: localhost:32000/agent-handoff
   newTag: dev
 labels:
 - pairs:
