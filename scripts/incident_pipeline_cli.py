@@ -36,6 +36,10 @@ WEBHOOK_SECRET_KEYS: dict[str, str] = {
     "google-chat": "google-chat-webhook-url",
     "slack": "slack-webhook-url",
     "teams": "teams-webhook-url",
+    # O handoff já enviava para Discord (`_enviar_discord`) e o Secret já tinha a
+    # chave, mas o CLI não a expunha: não havia caminho suportado para configurar
+    # o canal. Descoberto ao usar um webhook real de Discord.
+    "discord": "discord-webhook-url",
 }
 
 KNOWN_SECRET_KEYS: tuple[str, ...] = (
@@ -44,6 +48,7 @@ KNOWN_SECRET_KEYS: tuple[str, ...] = (
     "google-chat-webhook-url",
     "slack-webhook-url",
     "teams-webhook-url",
+    "discord-webhook-url",
     "ingest-auth-token",
 )
 
@@ -69,6 +74,11 @@ def _http_request(
     req_headers = dict(headers or {})
     if json_body is not None and "Content-Type" not in req_headers:
         req_headers["Content-Type"] = "application/json"
+    # User-Agent explícito. O default do urllib (`Python-urllib/3.x`) é bloqueado
+    # pela Cloudflare que protege o discord.com com `error code: 1010` (403).
+    # Isso não é hipótese: medido contra o webhook real, e o teste de webhook
+    # corretamente se recusou a gravar o Secret por causa disso.
+    req_headers.setdefault("User-Agent", "incident-pipeline-cli/1.0")
 
     req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
     inicio = time.monotonic()
@@ -126,6 +136,9 @@ def test_webhook_url(canal: str, webhook_url: str, *, timeout: float = 10.0) -> 
         "google-chat": {"text": "[incident-pipeline-cli] Teste de conectividade do webhook OK."},
         "slack": {"text": "[incident-pipeline-cli] Teste de conectividade do webhook OK."},
         "teams": {"text": "[incident-pipeline-cli] Teste de conectividade do webhook OK."},
+        # Discord usa o formato de webhook do Discord (campo `content`), não `text`.
+        # Com `text` a API responde 400 e o teste daria falso negativo.
+        "discord": {"content": "[incident-pipeline-cli] Teste de conectividade do webhook OK."},
     }
     status, corpo, elapsed = _http_request(
         webhook_url,
@@ -318,9 +331,48 @@ def resolver_secret(kubectl_bin: str, namespace: str, secret: str) -> tuple[str,
     candidatos = [n for n in todos if n == "agent-secrets" or n.startswith("agent-secrets-")]
     if not candidatos:
         return "agent-secrets", f"nenhum secret 'agent-secrets*' no namespace {namespace}"
-    # Preferência: o nome exato, senão o primeiro com sufixo.
+    # Preferência: o nome exato.
     exato = [n for n in candidatos if n == "agent-secrets"]
-    return (exato or candidatos)[0], None
+    if exato:
+        return exato[0], None
+
+    # Com vários secrets com sufixo de hash (acontece quando o kustomize muda o
+    # conteúdo: sobra o antigo, órfão), NÃO escolher o primeiro em ordem
+    # alfabética — ele pode ser justamente o órfão. Este bug foi medido: o CLI
+    # gravou o webhook em `agent-secrets-ck8hc7hm5c` enquanto os 5 Deployments
+    # referenciavam `agent-secrets-dt58hgb65t`, e a entrega continuou falhando
+    # sem nenhuma mensagem de erro apontando para essa divergência.
+    #
+    # Fonte da verdade: o que os Deployments do namespace montam como env.
+    proc_dep = _run_kubectl(
+        kubectl_bin, ["-n", namespace, "get", "deploy", "-o", "json"]
+    )
+    if proc_dep.returncode == 0:
+        try:
+            usados: list[str] = []
+            for dep in json.loads(proc_dep.stdout).get("items", []):
+                containers = dep.get("spec", {}).get("template", {}).get("spec", {}).get("containers", [])
+                for c in containers:
+                    for env in c.get("env", []) or []:
+                        ref = (env.get("valueFrom") or {}).get("secretKeyRef") or {}
+                        nome = ref.get("name")
+                        if nome in candidatos and nome not in usados:
+                            usados.append(nome)
+            if len(usados) == 1:
+                return usados[0], None
+            if len(usados) > 1:
+                aviso = (
+                    f"atenção: Deployments referenciam {len(usados)} secrets distintos "
+                    f"({', '.join(usados)}); usei o primeiro — passe --secret para escolher"
+                )
+                return usados[0], aviso
+        except (ValueError, KeyError, TypeError):
+            pass
+
+    return candidatos[0], (
+        f"não foi possível determinar qual secret os Deployments usam; "
+        f"usei '{candidatos[0]}' (candidatos: {', '.join(candidatos)})"
+    )
 
 
 def _cmd_doctor(args: argparse.Namespace) -> int:

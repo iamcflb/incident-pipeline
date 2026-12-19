@@ -28,31 +28,26 @@ configMapGenerator:
       - palavras-chave-path=
       - retention-days=0
 
-# Esta é a lista COMPLETA de chaves esperadas, todas vazias.
-# Em produção o secret é criado FORA do kustomize (SealedSecret/Vault) e o
-# secretGenerator aqui apagaria os valores reais a cada `apply` — foi o que
-# aconteceu ao testar o webhook do Google Chat. Use:
-#   kustomize build k8s/overlays/dev | kubectl apply -f -
-# só depois de criar o secret real, OU remova este bloco no overlay de prod.
-secretGenerator:
-  - name: agent-secrets
-    literals:
-      - slack-webhook-url=
-      - discord-webhook-url=
-      - google-chat-webhook-url=
-      - jira-url=
-      - jira-user=
-      - jira-token=
-      - smtp-host=
-      - smtp-port=587
-      - smtp-user=
-      - smtp-pass=
-      - email-from=
-      - email-to=
-      - teams-webhook-url=
-      - openai-api-key=
-      - anthropic-api-key=
-      - ingest-auth-token=
+# SECRET NÃO É GERADO AQUI — de propósito.
+#
+# Este bloco era um `secretGenerator` com as 16 chaves VAZIAS. Todo
+# `kubectl apply -k` recriava o Secret com elas vazias e apagava o que havia
+# sido configurado de verdade. Medido: depois de um apply, 15 das 16 chaves
+# ficaram em branco e o handoff passou a falhar 2833 vezes em loop, sem que
+# nenhuma mensagem apontasse o Secret como causa.
+#
+# O Secret agora é criado/atualizado FORA do kustomize, por:
+#   scripts/incident_pipeline_cli.py set-webhook  (com --send-test)
+#   scripts/incident_pipeline_cli.py set-llm
+#   ou um SealedSecret/Vault em produção.
+#
+# Consequência: `apply -k` não toca mais em `agent-secrets`. O Secret precisa
+# existir ANTES do apply (os Deployments o montam com `optional: true`, então
+# sem ele os pods sobem, mas os canais ficam sem credencial e o `doctor` acusa).
+#
+# `k8s/base/config-secrets.yaml` foi REMOVIDO: era um Secret vazio que não
+# estava em `resources`, servia só de exemplo e induzia ao erro. O exemplo
+# correto é `.env.example` + o CLI.
 
 labels:
   - pairs:

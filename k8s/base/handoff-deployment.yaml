@@ -48,8 +48,14 @@ spec:
               value: "INFO"
             - name: OUTPUT_PATH
               value: "/data/out"
+            # Canal padrão. Era `google_chat`, que também é o do compose — mas
+            # no cluster o Google Chat nunca teve webhook configurado, e o
+            # handoff ficava em retry infinito (2833 tentativas) por causa disso.
+            # `discord` é o canal efetivamente configurado hoje.
+            # Ao trocar de canal, configure o webhook ANTES:
+            #   scripts/incident_pipeline_cli.py set-webhook --canal <c> --send-test
             - name: CANAIS
-              value: "google_chat"
+              value: "discord"
             - name: JIRA_PROJECT_KEY
               valueFrom:
                 configMapKeyRef:
