@@ -20,17 +20,19 @@ import json
 import os
 import socket
 import tempfile
+import threading
 import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-# Um lease maior que o processamento normal, curto o bastante para que a morte
-# de um pod não deixe o incidente parado por muito tempo. O handoff fala com
-# APIs externas (timeouts de até 15s) e o especialista pode chamar LLM; 10 min
-# cobre com folga, e o backoff do watcher (60s) garante retomada razoável.
-TTL_LEASE_DEFAULT = 600
+# TTL do lease. Desde que o heartbeat existe (2026-12-19), este valor é o tempo
+# de DETECÇÃO de pod morto, não o tempo de processamento: o dono vivo renova a
+# cada ttl/3. Era 600s quando não havia renovação, e um rollout deixava o
+# incidente parado 10 min ("falta 339s" medido). 60s dá 3 renovações de folga
+# para uma análise de LLM de ~45s e libera o arquivo em <=60s após a morte.
+TTL_LEASE_DEFAULT = 60
 
 
 def _identidade() -> str:
@@ -48,18 +50,83 @@ def _identidade() -> str:
 class Lease:
     """Diretório de lease para uma chave. Use como context manager."""
 
-    def __init__(self, caminho: Path, dono: str):
+    def __init__(self, caminho: Path, dono: str, chave: str = "", ttl: int = 0):
         self.caminho = caminho
         self.dono = dono
+        self.chave = chave
+        # ttl > 0 liga o heartbeat: renovação periódica enquanto o trabalho roda.
+        self.ttl = ttl
         self.liberado = False
+        self._parar = threading.Event()
+        self._thread: threading.Thread | None = None
 
     # ---- Item 2/3: liberar e persistir dono -------------------------------
+
+    def iniciar_heartbeat(self) -> None:
+        """Renova `expira_em` periodicamente enquanto o lease estiver ativo.
+
+        POR QUE ISTO EXISTE (bug medido em 2026-12-19)
+            O TTL de 600s protegia a exclusão mas punha o incidente em espera
+            quando o dono morria: o pod novo não podia reivindicar até expirar.
+            Medido num rollout: `falta 339s` de espera, agente vivo e parado.
+
+            Reduzir o TTL sozinho quebraria o B-01: uma chamada de LLM levou 45s
+            e uma análise pode passar de 60s; TTL curto deixaria outra réplica
+            pegar o mesmo arquivo no meio, duplicando o ticket.
+
+            Com heartbeat, o TTL pode ser curto (padrão 60s) e o dono VIVO o
+            renova a cada ttl/3 — 20s. Se o processo morre, a renovação para e
+            o lease expira no TTL, não em 10 minutos.
+        """
+        if self.ttl <= 0 or self._thread is not None:
+            return
+        intervalo = max(1.0, self.ttl / 3.0)
+
+        def _renovar() -> None:
+            while not self._parar.wait(intervalo):
+                if self.liberado:
+                    return
+                if not self._reescrever():
+                    return
+
+        self._thread = threading.Thread(
+            target=_renovar, name=f"lease-heartbeat:{self.caminho.name[:8]}", daemon=True
+        )
+        self._thread.start()
+
+    def _reescrever(self) -> bool:
+        """Atualiza `expira_em` no arquivo de dono. False se o lease sumiu."""
+        dados: dict[str, Any] = {
+            "dono": self.dono,
+            "chave": self.chave,
+            "desde": datetime.now(UTC).isoformat(),
+            "expira_em": time.time() + self.ttl,
+        }
+        try:
+            fd, tmp = tempfile.mkstemp(dir=str(self.caminho), suffix=".tmp")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(dados, f, ensure_ascii=False)
+                os.replace(tmp, self.caminho / "dono.json")
+            except BaseException:
+                Path(tmp).unlink(missing_ok=True)
+                raise
+            return True
+        except (FileNotFoundError, OSError):
+            # O diretório foi tomado por outro pod (lease expirado). Parar de
+            # renovar é o certo: não somos mais donos.
+            return False
 
     def liberar(self) -> None:
         """Remove o lease. Idempotente: pode ser chamado mais de uma vez."""
         if self.liberado:
             return
         self.liberado = True
+        # Para o heartbeat ANTES de remover: senão ele recriaria dono.json
+        # num diretório já apagado.
+        self._parar.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
         # rm -rf do diretório de lease (só contém o arquivo de dono).
         try:
             for filho in self.caminho.iterdir():
@@ -117,7 +184,9 @@ class RegistroLeases:
             # mkdir atômico: o vencedor cria, os demais recebem FileExistsError.
             caminho.mkdir()
             self._gravar_dono(caminho, chave)
-            return Lease(caminho, self.dono)
+            lease = Lease(caminho, self.dono, chave, self.ttl)
+            lease.iniciar_heartbeat()
+            return lease
         except FileExistsError:
             pass
 
@@ -128,7 +197,9 @@ class RegistroLeases:
             # Reentrância: a varredura pega o arquivo de novo antes de
             # liberarmos? Não deveria acontecer, mas tratar como nosso evita
             # travar em si mesmo.
-            return Lease(caminho, self.dono)
+            lease = Lease(caminho, self.dono, chave, self.ttl)
+            lease.iniciar_heartbeat()
+            return lease
 
         if not self._expirado(dados):
             return None  # outra réplica está trabalhando: deixa para ela
@@ -136,7 +207,9 @@ class RegistroLeases:
         # Expirado: assume o lease. A remoção não é atômica entre dois pods que
         # decidem ao mesmo tempo — então usamos rename para "tomar" o dir velho.
         self._tomar_lease_expirado(caminho, chave)
-        return Lease(caminho, self.dono)
+        lease = Lease(caminho, self.dono, chave, self.ttl)
+        lease.iniciar_heartbeat()
+        return lease
 
     # ---- internos ---------------------------------------------------------
 

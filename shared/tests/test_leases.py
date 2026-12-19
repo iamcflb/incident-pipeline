@@ -58,10 +58,19 @@ class TestReivindicacao:
         b.liberar()
 
     def test_lease_expirado_pode_ser_tomado(self, tmp_path):
-        """Pod morreu no meio: outro precisa assumir depois do TTL."""
+        """Pod morreu no meio: outro precisa assumir depois do TTL.
+
+        "Pod morto" desde o heartbeat = dono que PARA de renovar. Manter o
+        Lease vivo aqui (sem liberar) não simula morte: o heartbeat continuaria
+        renovando e o lease nunca expiraria — que é justamente o comportamento
+        desejado para um processo vivo.
+        """
         a = RegistroLeases(tmp_path / "leases", ttl=1)
         lease_a = a.reivindicar("k")
         assert lease_a is not None
+        # Simula a morte do processo: o heartbeat para de renovar, sem liberar
+        # o diretório (o processo não teve chance de limpar).
+        lease_a._parar.set()
 
         b = RegistroLeases(tmp_path / "leases", ttl=1)
         assert b.reivindicar("k") is None, "ainda válido"
@@ -70,6 +79,24 @@ class TestReivindicacao:
         lease_b = b.reivindicar("k")
         assert lease_b is not None, "expirado, B deve assumir"
         lease_b.liberar()
+
+    def test_heartbeat_mantem_lease_vivo_alem_do_ttl(self, tmp_path):
+        """O oposto do teste acima: processo VIVO não perde o lease.
+
+        Este é o que protege o B-01: uma análise de LLM leva ~45s e o TTL é
+        curto. Sem renovação, outra réplica pegaria o arquivo no meio e o
+        ticket sairia duplicado.
+        """
+        a = RegistroLeases(tmp_path / "leases", ttl=1)
+        lease_a = a.reivindicar("k")
+        assert lease_a is not None
+        b = RegistroLeases(tmp_path / "leases", ttl=1)
+
+        # 3x o TTL, com heartbeat ativo: ninguém mais pode tomar.
+        for _ in range(6):
+            time.sleep(0.5)
+            assert b.reivindicar("k") is None
+        lease_a.liberar()
 
     def test_lease_sem_arquivo_de_dono_e_considerado_expirado(self, tmp_path):
         """Pod morreu entre o mkdir e a escrita do dono.json."""
@@ -231,6 +258,8 @@ class TestLimpeza:
         r = RegistroLeases(tmp_path / "leases", ttl=1)
         antigo = r.reivindicar("velho")
         assert antigo is not None
+        # Morte do processo: heartbeat para, diretório fica (não houve liberar).
+        antigo._parar.set()
         time.sleep(1.1)
         assert r.limpar_expirados() >= 1
         assert r.reivindicar("velho") is not None  # agora livre

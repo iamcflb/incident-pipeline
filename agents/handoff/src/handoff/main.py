@@ -164,6 +164,17 @@ class HandoffAgent:
                 descricao_partes.append("**Referências/Runbooks:**")
                 for ref in analise.referencias:
                     descricao_partes.append(f"- {ref}")
+        elif classificacao.ambíguo:
+            # Card NÃO pode fingir que a análise existe. O incidente é ambíguo,
+            # a análise foi esperada e não veio (especialista falhou/travou/
+            # timeout). Dizer isso é mais útil que entregar um card que parece
+            # completo — e é o registro de que houve dead-letter por prazo.
+            descricao_partes.extend([
+                "",
+                "**⚠️ Análise do especialista AUSENTE**",
+                "O incidente foi marcado como ambíguo e a análise não chegou "
+                "dentro do prazo. Entregando sem causa raiz para não perder o alerta.",
+            ])
 
         descricao = "\n".join(descricao_partes)
 

@@ -100,6 +100,11 @@ spec:
                   optional: true
             - name: STATE_PATH
               value: "/data/.state"
+            # Prazo de espera pela análise do especialista. Passado ele, o
+            # handoff entrega SEM análise e marca "AUSENTE" no card — antes
+            # esperava para sempre e o incidente morria em silêncio no PVC.
+            - name: HANDOFF_ESPERA_ANALISE_SEGUNDOS
+              value: "600"
             - name: HEALTH_PORT
               value: "8080"
             # Retenção dos artefatos do diretório observado. Default 0 =
