@@ -220,6 +220,35 @@ nasceram da divergência Helm x kustomize — LLM (`LLM_BASE_URL`,
 `RETENTION_DAYS`, `DISCORD_WEBHOOK_URL`, ingest e Services existindo só de um
 lado. Isso promove **B-18** de "candidato" para o primeiro item de P0.
 
+### RESOLVIDO em 2026-12-19 — B-21 foi maior do que "risco futuro"
+
+**B-21 não era ameaça, era o estado atual.** O `secretGenerator` com 16 chaves
+vazias no `k8s/base/` recriava o Secret a cada `apply -k`. Medido: 15 de 16
+chaves em branco após um apply; o handoff entrou em retry infinito (**2833
+tentativas**, uma a cada 60s, sem limite) e nada apontava o Secret como causa.
+
+Resolvido removendo o `secretGenerator` do kustomize: o Secret agora é criado
+pelo CLI (`set-webhook`, `set-llm`) ou por SealedSecret/Vault, e `apply -k` não
+o toca. Verificado: webhook de 121 bytes sobrevive a `apply -k`.
+
+Dois bugs adjacentes, encontrados no caminho:
+
+- **`resolver_secret` gravava no Secret errado.** Com dois `agent-secrets-<hash>`,
+  escolhia o primeiro em ordem alfabética. O webhook foi para
+  `agent-secrets-ck8hc7hm5c` enquanto os Deployments usavam `...-dt58hgb65t`.
+  Agora resolve pelo que os Deployments referenciam.
+- **CLI sem `--canal discord`.** O handoff enviava e o Secret tinha a chave, mas
+  não havia caminho suportado para configurar. Adicionado.
+- **`User-Agent` do urllib bloqueado pela Cloudflare** (discord.com, `1010`/403).
+  O teste de webhook recusou gravar o Secret por isso — comportamento correto.
+  UA agora explícito no CLI; o handoff usa `requests` e não é bloqueado.
+
+**Novo item aberto:** `agent-secrets` no cluster existia só com sufixo de hash
+(herança do `secretGenerator`), então o `secretKeyRef` literal `agent-secrets`
+apontava para Secret inexistente e o env chegava vazio — `optional: true`
+escondia o problema. Corrigido criando o Secret canônico; o órfão foi removido.
+**Falta:** garantir que o CLI sempre crie o nome canônico, não o com hash.
+
 ### P0 — sem isso, não é 1.0
 
 - **B-18 · Um único caminho de deploy.** Helm e kustomize divergem (foi assim

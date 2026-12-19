@@ -6,6 +6,22 @@ Todas as mudanças relevantes deste projeto. Formato baseado em
 
 ## [Não publicado]
 
+### Corrigido
+
+- **`kubectl apply -k` não apaga mais o Secret (B-21).** O `secretGenerator`
+  do `k8s/base/` recriava `agent-secrets` com 16 chaves vazias a cada apply;
+  medido: 15 de 16 em branco após um apply, e o handoff em retry infinito
+  (2833 tentativas, sem limite) sem nenhuma mensagem apontando a causa. O
+  Secret agora é criado pelo CLI ou por SealedSecret/Vault. Removido também
+  `k8s/base/config-secrets.yaml`, um Secret vazio fora de `resources`.
+- **CLI grava no Secret que os Deployments realmente usam.** Com mais de um
+  `agent-secrets-<hash>`, `resolver_secret` escolhia o primeiro em ordem
+  alfabética e o webhook ia para o órfão.
+- **`set-webhook --canal discord`.** O handoff já enviava para Discord, mas o
+  CLI não expunha o canal.
+- **User-Agent explícito no CLI.** O default do urllib é bloqueado pela
+  Cloudflare do discord.com (`error code: 1010`, HTTP 403); com UA próprio, 204.
+
 ### Adicionado
 
 - **Landing page** (`docs/index.html`) + workflow `pages.yml`: página única
