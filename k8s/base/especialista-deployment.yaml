@@ -48,10 +48,18 @@ spec:
               value: "INFO"
             - name: OUTPUT_PATH
               value: "/data/out"
+            # Ligado: o LLM real analisa (nunca o fallback estático). A chave
+            # vem do Secret; sem ela o agente cai no mock e loga o motivo.
             - name: USAR_LLM
-              value: "false"
+              value: "true"
             - name: MODELO_LLM
-              value: "gpt-4"
+              value: "nvidia/nemotron-3-ultra-550b-a55b:free"
+            # B-15: limite explícito. O default do SDK OpenAI é 10min COM retry;
+            # um provedor lento segurava a fila de incidentes por minutos.
+            - name: LLM_TIMEOUT_SEGUNDOS
+              value: "60"
+            - name: LLM_MAX_TENTATIVAS
+              value: "1"
             # Paridade com o chart Helm (templates/deployments.yaml): o código
             # lê LLM_BASE_URL (OpenAI-compatible/local) e as chaves de API via
             # env. Sem estes três, qualquer USAR_LLM=true caía silenciosamente

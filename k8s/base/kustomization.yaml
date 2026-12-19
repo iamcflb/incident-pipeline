@@ -21,7 +21,7 @@ configMapGenerator:
       - s3-bucket=agent-incidents-prod
       - loki-url=http://loki.monitoring:3100
       - jira-project-key=INC
-      - llm-base-url=
+      - llm-base-url=https://openrouter.ai/api/v1
       - base-conhecimento-path=
       - padroes-customizados=
       - padroes-customizados-path=

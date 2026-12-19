@@ -65,7 +65,14 @@ patches:
     name: agent-handoff
 configMapGenerator:
 - name: agent-config
-  behavior: replace
+  # MERGE, não replace. Com `replace` o overlay descartava TODAS as chaves do
+  # base que não repetia aqui — `llm-base-url`, `retention-days`,
+  # `padroes-customizados`, `palavras-chave-path`, `base-conhecimento-path`.
+  # Efeito medido: o especialista ficava com USAR_LLM=true e LLM_BASE_URL
+  # apontando para uma chave inexistente, caindo no fallback estático sem
+  # nenhum erro. O bug é silencioso porque `optional: true` no env.
+  # É a mesma classe do B-21 (secret), agora no ConfigMap.
+  behavior: merge
   literals:
   - environment=development
   - log-level=DEBUG
