@@ -271,6 +271,26 @@ escondia o problema. Corrigido criando o Secret canônico; o órfão foi removid
   `google_chat` e o Discord exige preencher o secret à mão. Alinhar o default e
   documentar o caminho único.
 
+### RESOLVIDO em 2026-12-19 — B-25 · prompt de execução no rodapé
+
+O card entregue respondia "o que quebrou", não "como corrigir". Agora o rodapé
+traz um prompt curto para quem for agir:
+
+    🤖 KubePodCrashLooping em alloy-zk85j
+
+**Decisão A**: só metadados e resultado da análise (alertname, componente,
+severidade, causa raiz, solução). O log cru **nunca** entra — é o mesmo vetor de
+prompt injection que o `<INCIDENT_LOG>` do especialista já protege. Há teste de
+regressão que falha se alguém adicionar o log ao prompt.
+
+**Congelado**: base64 e link de URL. O rodapé é lido por humano; texto claro é
+auditável.
+
+**Bug pré-existente corrigido**: o embed confiava nos limites por campo e um
+card com análise completa chegou a **7369 chars**, acima do teto de 6000 do
+Discord — que recusa a **mensagem inteira** (50035), não só o excesso. Agora há
+orçamento de texto e o excedente sai da descrição.
+
 ### P1 — observabilidade e operação
 
 - **B-16 · Alertas sobre a própria ferramenta** (`failures_total > 0`,
