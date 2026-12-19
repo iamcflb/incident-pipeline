@@ -10,6 +10,7 @@ Pode rodar em modo "mock" para desenvolvimento sem API keys.
 """
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -241,6 +242,17 @@ class EspecialistaAgent:
         tentativas = self.config.llm_max_tentativas
 
         try:
+            if not self.modelo_llm:
+                # Configuração ausente precisa ser ALTA e clara. Antes havia um
+                # default "gpt-4" que mascarava isso: o agente tentava um modelo
+                # que ninguém escolheu e ninguém pagava.
+                logger.error(
+                    "LLM ligado (USAR_LLM=true) mas MODELO_LLM vazio — análise cairá "
+                    "no fallback estático. Configure: incident-pipeline-cli set-llm "
+                    "--base-url <url> --model <modelo>"
+                )
+                self.usar_llm = False
+                return
             if self.llm_base_url:
                 from openai import OpenAI
 
@@ -568,7 +580,11 @@ def main() -> int:
     parser.add_argument("--config", help="Arquivo de configuração JSON")
     parser.add_argument("--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"])
     parser.add_argument("--usar-llm", action="store_true", help="Usar LLM para análise")
-    parser.add_argument("--modelo", default="gpt-4", help="Modelo LLM (gpt-4, claude-3, etc.)")
+    parser.add_argument(
+        "--modelo",
+        default=os.getenv("MODELO_LLM", ""),
+        help="Modelo LLM. Sem default embutido: use --modelo ou MODELO_LLM.",
+    )
 
     args = parser.parse_args()
 

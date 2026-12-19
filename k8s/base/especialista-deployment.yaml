@@ -52,8 +52,17 @@ spec:
             # vem do Secret; sem ela o agente cai no mock e loga o motivo.
             - name: USAR_LLM
               value: "true"
+            # Modelo e endpoint vêm do ConfigMap `pipeline-settings` (nome FIXO,
+            # fora do kustomize). Nome fixo de propósito: o ConfigMap com hash
+            # (`agent-config-*`) muda de nome a cada conteúdo novo, então gravar
+            # nele por CLI seria perdido no próximo `apply`.
+            # Configurado por: scripts/incident_pipeline_cli.py set-llm
             - name: MODELO_LLM
-              value: "nvidia/nemotron-3-ultra-550b-a55b:free"
+              valueFrom:
+                configMapKeyRef:
+                  name: pipeline-settings
+                  key: modelo-llm
+                  optional: true
             # B-15: limite explícito. O default do SDK OpenAI é 10min COM retry;
             # um provedor lento segurava a fila de incidentes por minutos.
             - name: LLM_TIMEOUT_SEGUNDOS
@@ -67,7 +76,7 @@ spec:
             - name: LLM_BASE_URL
               valueFrom:
                 configMapKeyRef:
-                  name: agent-config
+                  name: pipeline-settings
                   key: llm-base-url
                   optional: true
             - name: OPENAI_API_KEY

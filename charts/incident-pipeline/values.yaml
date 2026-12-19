@@ -78,7 +78,9 @@ agents:
   especialista:
     replicas: 1
     usarLlm: false
-    modeloLlm: "gpt-4"
+    # Vazio de propósito: o modelo não tem default embutido. Preencher no
+    # values do ambiente — um default tipo "gpt-4" mentiria sobre o que roda.
+    modeloLlm: ""
     # Para LLM local/corporativo OpenAI-compatible (Ollama, vLLM, LiteLLM):
     llmBaseUrl: ""
     resources:

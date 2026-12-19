@@ -210,7 +210,9 @@ class TriadorConfig(AgentConfig):
 class EspecialistaConfig(AgentConfig):
     role: Literal[AgenteRole.ESPECIALISTA] = AgenteRole.ESPECIALISTA
     usar_llm: bool = True
-    modelo_llm: str = "gpt-4"
+    # Sem default de modelo: o provedor é escolha de ambiente, não da lib.
+    # Um default como "gpt-4" mentia sobre o que roda e mascarava config ausente.
+    modelo_llm: str = ""
     llm_base_url: str | None = None
     base_conhecimento_path: str | None = None
     # B-15: o default do SDK OpenAI é 10 MINUTOS. Sem limite explícito, um

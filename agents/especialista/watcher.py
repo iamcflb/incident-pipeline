@@ -35,7 +35,7 @@ agente = EspecialistaAgent(
         input_path=str(DATA_DIR),
         output_path=str(DATA_DIR),
         usar_llm=os.getenv("USAR_LLM", "false").lower() == "true",
-        modelo_llm=os.getenv("MODELO_LLM", "gpt-4"),
+        modelo_llm=os.getenv("MODELO_LLM", ""),
         llm_base_url=os.getenv("LLM_BASE_URL") or None,
         base_conhecimento_path=os.getenv("BASE_CONHECIMENTO_PATH") or None,
         # B-15: limite explícito. Default do SDK é 10min com retry — segura a

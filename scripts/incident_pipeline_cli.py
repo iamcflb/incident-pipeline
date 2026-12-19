@@ -32,6 +32,10 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any
 
+# ConfigMap de configuração de runtime, de NOME FIXO e fora do kustomize.
+# Separado do `agent-config` (que tem hash) de propósito: ver patch_configmap_key.
+SETTINGS_CONFIGMAP = "pipeline-settings"
+
 WEBHOOK_SECRET_KEYS: dict[str, str] = {
     "google-chat": "google-chat-webhook-url",
     "slack": "slack-webhook-url",
@@ -196,6 +200,45 @@ def patch_secret_key(
     return True, f"secret/{secret_name} atualizado (key={key}, {len(value)} bytes)"
 
 
+def patch_configmap_key(
+    kubectl_bin: str,
+    namespace: str,
+    configmap_name: str,
+    pares: dict[str, str],
+    *,
+    dry_run: bool = False,
+) -> tuple[bool, str]:
+    """Cria/atualiza chaves num ConfigMap de nome FIXO.
+
+    POR QUE NOME FIXO (e não o ConfigMap com hash do kustomize):
+        O `configMapGenerator` do kustomize põe um hash no nome a cada mudança
+        de conteúdo. Gravar no ConfigMap com hash hoje significa que o próximo
+        `apply -k` cria OUTRO nome e o Deployment passa a apontar para o novo,
+        vazio das nossas alterações — a configuração some. Medido: havia dois
+        `agent-config-*` no namespace. Por isso a configuração de runtime vive
+        em `pipeline-settings`, de nome estável, fora do kustomize.
+    """
+    if dry_run:
+        return True, f"[dry-run] configmap/{configmap_name} <- {sorted(pares)}"
+    proc_get = _run_kubectl(kubectl_bin, ["-n", namespace, "get", "configmap", configmap_name])
+    if proc_get.returncode != 0:
+        # `create configmap` exige UMA flag `--from-literal` POR valor; passar
+        # `--from-literal k=v1 v2` falha com "exactly one NAME is required".
+        args = ["-n", namespace, "create", "configmap", configmap_name]
+        for chave, valor in pares.items():
+            args.extend(["--from-literal", f"{chave}={valor}"])
+        proc = _run_kubectl(kubectl_bin, args)
+        if proc.returncode != 0:
+            return False, proc.stderr.strip() or proc.stdout.strip()
+        return True, f"configmap/{configmap_name} criado ({len(pares)} chaves)"
+
+    patch = json.dumps({"data": pares})
+    proc = _run_kubectl(kubectl_bin, ["-n", namespace, "patch", "configmap", configmap_name, "-p", patch])
+    if proc.returncode != 0:
+        return False, proc.stderr.strip() or proc.stdout.strip()
+    return True, f"configmap/{configmap_name} atualizado ({sorted(pares)})"
+
+
 def restart_deployment(
     kubectl_bin: str,
     namespace: str,
@@ -225,6 +268,13 @@ def _print_result(res: CheckResult) -> None:
 
 
 def _cmd_set_llm(args: argparse.Namespace) -> int:
+    """Grava a chave no Secret E o modelo/base-url no ConfigMap — os três juntos.
+
+    ANTES: o `--model` era usado só para o teste e descartado; o agente
+    continuava com o modelo do manifest. O CLI respondia `[OK]` e o operador
+    acreditava que a troca tinha valido. Medido nesta base: `set-llm --model
+    openai/gpt-4o-mini` passou, e o especialista seguiu em outro modelo.
+    """
     api_key = os.getenv("LLM_API_KEY") or getpass.getpass("Cole a API key do LLM (oculta): ").strip()
     if not api_key:
         print("[FAIL] Chave vazia — abortado.", file=sys.stderr)
@@ -234,7 +284,7 @@ def _cmd_set_llm(args: argparse.Namespace) -> int:
         res = test_llm_endpoint(args.base_url, api_key, args.model, timeout=args.timeout)
         _print_result(res)
         if not res.ok:
-            print("Secret NÃO foi alterado porque o teste falhou (use --skip-test para forçar).", file=sys.stderr)
+            print("Nada foi alterado porque o teste falhou (use --skip-test para forçar).", file=sys.stderr)
             return 1
 
     ok, msg = patch_secret_key(
@@ -242,6 +292,18 @@ def _cmd_set_llm(args: argparse.Namespace) -> int:
     )
     print(f"[{'OK  ' if ok else 'FAIL'}] {msg}")
     if not ok:
+        return 1
+
+    # Sem estes dois, a chave sozinha não muda nada no agente.
+    ok_c, msg_c = patch_configmap_key(
+        args.kubectl,
+        args.namespace,
+        SETTINGS_CONFIGMAP,
+        {"modelo-llm": args.model, "llm-base-url": args.base_url},
+        dry_run=args.dry_run,
+    )
+    print(f"[{'OK  ' if ok_c else 'FAIL'}] {msg_c}")
+    if not ok_c:
         return 1
 
     if args.restart:
@@ -375,6 +437,57 @@ def resolver_secret(kubectl_bin: str, namespace: str, secret: str) -> tuple[str,
     )
 
 
+def _ler_settings_llm(kubectl_bin: str, namespace: str) -> tuple[str, str, str]:
+    """Lê modelo e base URL de onde o agente realmente lê.
+
+    Ordem: ConfigMap `pipeline-settings` (fonte de runtime, escrita por
+    set-llm) e, se ausente, o env do Deployment — que pode vir de um
+    ConfigMap com hash do kustomize ou do Helm.
+    """
+    modelo = base_url = ""
+    proc = _run_kubectl(kubectl_bin, ["-n", namespace, "get", "configmap", SETTINGS_CONFIGMAP, "-o", "json"])
+    fonte = SETTINGS_CONFIGMAP
+    if proc.returncode == 0:
+        try:
+            dados = json.loads(proc.stdout).get("data") or {}
+            modelo = (dados.get("modelo-llm") or "").strip()
+            base_url = (dados.get("llm-base-url") or "").strip()
+        except ValueError:
+            pass
+    if not (modelo and base_url):
+        # Fallback: o que o Deployment recebe, resolvendo refs de ConfigMap.
+        proc_d = _run_kubectl(kubectl_bin, ["-n", namespace, "get", "deploy", "agent-especialista", "-o", "json"])
+        if proc_d.returncode == 0:
+            try:
+                dep = json.loads(proc_d.stdout)
+                c = dep["spec"]["template"]["spec"]["containers"][0]
+                valores: dict[str, str] = {}
+                for chave in ("MODELO_LLM", "LLM_BASE_URL"):
+                    for env in c.get("env") or []:
+                        if env.get("name") != chave:
+                            continue
+                        if env.get("value") is not None:
+                            valores[chave] = str(env["value"])
+                        else:
+                            ref = (env.get("valueFrom") or {}).get("configMapKeyRef") or {}
+                            if ref.get("name") and ref.get("key"):
+                                p2 = _run_kubectl(
+                                    kubectl_bin,
+                                    ["-n", namespace, "get", "configmap", ref["name"], "-o", "json"],
+                                )
+                                if p2.returncode == 0:
+                                    valores[chave] = (
+                                        json.loads(p2.stdout).get("data", {}).get(ref["key"], "")
+                                    )
+                modelo = modelo or valores.get("MODELO_LLM", "")
+                base_url = base_url or valores.get("LLM_BASE_URL", "")
+                if valores:
+                    fonte = f"{SETTINGS_CONFIGMAP} + deploy/agent-especialista"
+            except (ValueError, KeyError, IndexError, TypeError):
+                pass
+    return modelo, base_url, fonte
+
+
 def _cmd_doctor(args: argparse.Namespace) -> int:
     falhas = 0
 
@@ -421,18 +534,27 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         if not presentes:
             falhas += 1
 
-    # 3. Teste opcional de LLM usando a chave já gravada no Secret
+    # 3. LLM: confere o que ESTÁ CONFIGURADO (modelo e url vêm do cluster, não
+    #    de default do CLI). Um default aqui mentiria: o CLI testaria um modelo
+    #    que o agente não usa.
     if args.test_llm:
-        raw_b64 = secret_data.get("openai-api-key", "")
-        if not raw_b64:
-            _print_result(CheckResult("llm", False, "openai-api-key ausente no Secret"))
+        modelo, base_url, fonte = _ler_settings_llm(args.kubectl, args.namespace)
+        _print_result(
+            CheckResult("llm:config", bool(modelo and base_url), f"modelo={modelo or 'AUSENTE'} url={base_url or 'AUSENTE'} ({fonte})")
+        )
+        if not (modelo and base_url):
             falhas += 1
         else:
-            api_key = base64.b64decode(raw_b64).decode("utf-8", errors="replace").strip()
-            res_llm = test_llm_endpoint(args.base_url, api_key, args.model, timeout=args.timeout)
-            _print_result(res_llm)
-            if not res_llm.ok:
+            raw_b64 = secret_data.get("openai-api-key", "")
+            if not raw_b64:
+                _print_result(CheckResult("llm", False, "openai-api-key ausente no Secret"))
                 falhas += 1
+            else:
+                api_key = base64.b64decode(raw_b64).decode("utf-8", errors="replace").strip()
+                res_llm = test_llm_endpoint(base_url, api_key, modelo, timeout=args.timeout)
+                _print_result(res_llm)
+                if not res_llm.ok:
+                    falhas += 1
 
     # 4. Fontes opcionais
     for name, url, path in (
@@ -482,9 +604,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_llm = sub.add_parser("set-llm", help="Valida e grava chave de LLM no Secret.")
-    p_llm.add_argument("--base-url", default="https://openrouter.ai/api/v1")
-    p_llm.add_argument("--model", required=True, help="Modelo a testar (ex.: nvidia/nemotron-3-ultra-550b-a55b:free).")
+    p_llm = sub.add_parser(
+        "set-llm",
+        help="Valida e grava chave (Secret) + modelo e base URL (ConfigMap).",
+    )
+    # Sem default: exigir explícito evita gravar um provedor diferente do que o
+    # operador pediu na chave. Era `https://openrouter.ai/api/v1` fixo aqui,
+    # enquanto o manifest podia apontar para outro lugar — divergência silenciosa.
+    p_llm.add_argument("--base-url", required=True, help="Endpoint OpenAI-compatible (ex.: https://openrouter.ai/api/v1).")
+    p_llm.add_argument("--model", required=True, help="Modelo (ex.: nvidia/nemotron-3-ultra-550b-a55b:free).")
     p_llm.add_argument(
         "--key-name",
         default="openai-api-key",
@@ -511,8 +639,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_doc = sub.add_parser("doctor", help="Preflight completo: pods, Secret, LLM (opcional) e fontes.")
     p_doc.add_argument("--test-llm", action="store_true", help="Testa a openai-api-key já gravada no Secret.")
-    p_doc.add_argument("--base-url", default="https://openrouter.ai/api/v1")
-    p_doc.add_argument("--model", default="nvidia/nemotron-3-ultra-550b-a55b:free")
+    # Sem defaults: doctor LÊ a configuração do cluster. Um default aqui
+    # testaria um modelo que o agente não usa e daria "OK" falso.
     p_doc.add_argument("--alertmanager-url", default="")
     p_doc.add_argument("--loki-url", default="")
     p_doc.add_argument("--ingest-url", default="")
