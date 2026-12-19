@@ -105,6 +105,16 @@ class ClassificacaoOutput(BaseModel):
     timestamp_classificacao: datetime = Field(default_factory=_agora_utc)
     agente: Literal[AgenteRole.TRIADOR] = AgenteRole.TRIADOR
     limpo_id: str | None = Field(None, description="ID do limpo.txt processado")
+    # Identidade do incidente, quando o texto veio de um alerta.
+    #
+    # Sem isto o título do handoff era só `[DOMÍNIO] Severidade` — todo alerta
+    # saía como "🔴 [KUBERNETES] Critical", sem dizer QUAL componente quebrou.
+    # Medido num alerta real do alloy: o operador não distinguia o pod, o nó ou
+    # o próprio Alertmanager. O `alertname` já vinha nos labels e era descartado.
+    alertname: str | None = Field(None, description="alertname do Alertmanager, se houver")
+    componente: str | None = Field(
+        None, description="Alvo do alerta (pod/nó/serviço), se identificável"
+    )
 
     @property
     def ambiguo(self) -> bool:
@@ -146,6 +156,10 @@ class HandoffPayload(BaseModel):
     agente: Literal[AgenteRole.HANDOFF] = AgenteRole.HANDOFF
     classificacao_id: str | None = None
     analise_id: str | None = None
+    # Identidade do incidente (herdada da classificação). Sem isto o canal
+    # recebia todo alerta com o mesmo título, sem dizer o que quebrou (B-24).
+    alertname: str | None = None
+    componente: str | None = None
 
 
 # ===================== Pipeline Tracking =====================

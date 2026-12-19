@@ -105,7 +105,23 @@ class HandoffAgent:
         }
         emoji = emoji_severidade.get(classificacao.severidade, "⚪")
 
+        # O título carrega a IDENTIDADE do incidente, não só o domínio.
+        #
+        # Antes era só `[DOMÍNIO] Severidade`: todo alerta saía
+        # "🔴 [KUBERNETES] Critical" e o operador não sabia se o que quebrou era
+        # um pod, um nó ou o próprio Alertmanager. Com alertname+componente:
+        #   "🔴 [KUBERNETES] KubePodCrashLooping: alloy-zk85j"
+        identidade = ""
+        if classificacao.alertname:
+            identidade = classificacao.alertname
+            if classificacao.componente:
+                identidade = f"{identidade}: {classificacao.componente}"
+        elif classificacao.componente:
+            identidade = classificacao.componente
+
         titulo = f"{emoji} [{classificacao.dominio.value.upper()}] {classificacao.severidade.value.title()}"
+        if identidade:
+            titulo = f"{titulo} — {identidade}"
 
         # Descrição rica
         descricao_partes = [
@@ -169,6 +185,8 @@ class HandoffAgent:
             assignees=assignees,
             classificacao_id=getattr(classificacao, "limpo_id", None),
             analise_id=getattr(analise, "classificacao_id", None) if analise else None,
+            alertname=getattr(classificacao, "alertname", None),
+            componente=getattr(classificacao, "componente", None),
         )
 
     def _enviar_jira(self, payload: HandoffPayload) -> dict:
@@ -499,6 +517,16 @@ class HandoffAgent:
             ],
             "timestamp": payload.timestamp_handoff.isoformat(),
         }
+        # Identidade do incidente como campo próprio: o título pode ser cortado
+        # em 250 chars e o operador precisa ver o alvo sem abrir o alerta.
+        if payload.alertname:
+            embed["fields"].append(
+                {"name": "Alerta", "value": _cortar(payload.alertname, 200), "inline": True}
+            )
+        if payload.componente:
+            embed["fields"].append(
+                {"name": "Componente", "value": f"`{_cortar(payload.componente, 200)}`", "inline": True}
+            )
         if payload.causa_raiz:
             embed["fields"].append(
                 {"name": "Causa raiz", "value": _cortar(payload.causa_raiz, 1000), "inline": False}

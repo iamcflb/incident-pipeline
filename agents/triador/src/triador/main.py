@@ -252,6 +252,21 @@ class TriadorAgent:
 
         return Severidade.MEDIUM
 
+    @staticmethod
+    def _extrair_campo(texto: str, campo: str) -> str | None:
+        """Extrai `campo=valor` das linhas de rótulo do Alertmanager.
+
+        Deliberadamente simples: os rótulos vêm de `k=v` separados por espaço,
+        numa linha só, gerados por `formatar_alertmanager` no ingest. Não é
+        parser genérico de log — é contrato entre o ingest e o triador.
+        """
+        for linha in texto.splitlines():
+            for par in linha.split():
+                if par.startswith(f"{campo}="):
+                    valor = par.split("=", 1)[1].strip('"')
+                    return valor or None
+        return None
+
     def processar(self, arquivo_limpo: str | Path) -> ClassificacaoOutput:
         """
         Processa arquivo limpo e gera classificação.
@@ -291,6 +306,23 @@ class TriadorAgent:
         # Verifica se é ambíguo
         ambíguo = confianca < self.threshold
 
+        # Identidade do incidente, extraída do texto formatado pelo ingest.
+        #
+        # O Alertmanager chega como:
+        #   ALERTMANAGER status=firing receiver=default
+        #   [FIRING] KubePodCrashLooping severity=critical alertname=... pod=alloy-zk85j
+        #
+        # O `alertname` e o `pod` estavam disponíveis e eram descartados, então
+        # o título do handoff era só `[KUBERNETES] Critical` — todo alerta
+        # idêntico, sem dizer o que quebrou. Ver B-24.
+        alertname = self._extrair_campo(conteudo, "alertname")
+        componente = (
+            self._extrair_campo(conteudo, "pod")
+            or self._extrair_campo(conteudo, "node")
+            or self._extrair_campo(conteudo, "service")
+            or self._extrair_campo(conteudo, "job")
+        )
+
         # Cria output
         classificacao = ClassificacaoOutput(
             dominio=dominio,
@@ -299,6 +331,8 @@ class TriadorAgent:
             tags=tags,
             ambíguo=ambíguo,
             limpo_id=pipeline_id,
+            alertname=alertname,
+            componente=componente,
         )
 
         logger.info(f"Classificação: {dominio.value} (confiança: {confianca:.2f}, severidade: {severidade.value}, ambíguo: {ambíguo})")
