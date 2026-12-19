@@ -52,7 +52,8 @@ class RedatorAgent:
 
     def redatar_texto(self, texto: str) -> tuple[str, list[str]]:
         """Método público para redação de texto (usado em testes)."""
-        return redatar_texto(texto, self.padroes)
+        resultado, redacoes = redatar_texto(texto, self.padroes)
+        return resultado, redacoes
 
     def processar(self, arquivo_entrada: str | Path, arquivo_saida: str | Path) -> LimpoOutput:
         """

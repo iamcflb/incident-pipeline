@@ -28,7 +28,7 @@ Sistema de micro-agentes independentes para processamento automatizado de logs/e
 
 | Etapa | Agente | Input | Output | Responsabilidade |
 |-------|--------|-------|--------|------------------|
-| 0 | **Ingest** | `POST /ingest`, `POST /alerts/alertmanager` (`:8081`) | `bruto_*.txt` em `/data/in` | Porta de entrada HTTP (Bearer opcional). Grava atômico para o Redator |
+| 0 | **Ingest** | `POST /ingest`, `POST /alerts/alertmanager` (`:8081`) | `bruto_*.txt` em `/data/in` | Porta de entrada HTTP (Bearer + rate limit 120 req/60s por IP fora de local). Grava atômico para o Redator |
 | 1 | **Redator** | `bruto*.txt` | `*_limpo.txt` + `.record.json` | Remove segredos (senhas, tokens, JWT, chaves AWS, URLs DB) |
 | 2 | **Triador** | `*_limpo.txt` | `*_limpo.classificacao.json` | Classifica domínio (Airflow, K8s, Hadoop, Spark, Kafka, DB, Network, Security), severidade, ambiguidade |
 | 3 | **Especialista** | `*_limpo.classificacao.json` (se ambíguo) | `*_limpo.classificacao.analise.json` | Causa raiz, solução sugerida, ações imediatas/preventivas, referências (runbooks) |
@@ -137,7 +137,7 @@ Para entregar no Google Chat ou Discord de verdade, basta preencher a URL no
 Testes e qualidade:
 
 ```bash
-make test-fast     # 219 testes, ~13s
+make test-fast     # 335 testes, ~3min
 make lint && make typecheck
 make e2e           # pipeline real: ingest HTTP -> 4 watchers -> entrega
 ```
@@ -356,6 +356,7 @@ Para ambientes geridos por Argo CD ou Flux, use o chart em [`charts/incident-pip
 | `RETENTION_DAYS` | ✅ | ✅ | ✅ | ✅ |
 | `PADROES_CUSTOMIZADOS_PATH` / `PADROES_CUSTOMIZADOS` | ✅ | | | |
 | `INGEST_PORT` / `INGEST_AUTH_TOKEN` / `INGEST_MAX_BYTES` | ✅ (ingest) | | | |
+| `INGEST_RATE_MAX` / `INGEST_RATE_WINDOW` | ✅ (ingest) | | | |
 | `MODELO_CLASSIFICACAO` | | ✅ | | |
 | `THRESHOLD_CONFIANCA` | | ✅ | | |
 | `PALAVRAS_CHAVE_PATH` | | ✅ | | |
@@ -672,7 +673,7 @@ for rota in ('/health', '/metrics'):
 
 ## 📈 Roadmap
 
-Estado real em 2026-12-14: **v1.0.0-beta.1**. 219 testes, CI verde
+Estado real em 2026-12-16: **v1.0.0-beta.1**. 335 testes, CI verde
 (`pytest`, `ruff`, `mypy`, `helm lint`, `e2e`, imagens e tag de release).
 Detalhe priorizado em [docs/backlog.md](docs/backlog.md) e o escopo declarado
 do release em [CHANGELOG.md](CHANGELOG.md).
@@ -692,7 +693,7 @@ do release em [CHANGELOG.md](CHANGELOG.md).
 - [x] **B-11** — calibração de confiança do Triador + palavras-chave extensíveis (`PALAVRAS_CHAVE_PATH`)
 - [x] **Hardening** — redação ampliada e extensível, log JSON seguro, escape HTML no Handoff, PSS, least-privilege RBAC, NetworkPolicy e isolamento `/data/in`
 - [x] **LLM local & KB plugável** — `LLM_BASE_URL` (Ollama/vLLM/LiteLLM), prompt hardening `<INCIDENT_LOG>`, `BASE_CONHECIMENTO_PATH`
-- [x] **Ingest HTTP/Alertmanager & resiliência** — `redator.ingest` (`POST /ingest`, `/alerts/alertmanager`), retenção por `RETENTION_DAYS` (ligável por env), `HTTP_IP_FAMILY`
+- [x] **Ingest HTTP/Alertmanager & resiliência** — `redator.ingest` (`POST /ingest`, `/alerts/alertmanager`), autenticação Bearer fail-closed fora de local (S-04), rate limit por IP ligado por padrão em produção (120 req/60s, `INGEST_RATE_MAX`/`INGEST_RATE_WINDOW`), timeout de leitura (408) e retenção por `RETENTION_DAYS`
 - [x] **Helm chart GitOps-ready** — `charts/incident-pipeline/` com `existingSecret` e `ServiceMonitor`
 - [x] CI/CD: teste, lint, typecheck, Helm lint, E2E, build de imagem e **release por tag** (imagem versionada + deploy-prod)
 - [x] Licença Apache 2.0

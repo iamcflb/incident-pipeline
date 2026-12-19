@@ -23,6 +23,7 @@ O que ele garante além do `while True: for path in glob(...)` original:
    metade e, pior, o `.txt` limpo ainda teria segredo no trecho não redatado.
 """
 import logging
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -30,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from .health import iniciar_health_server
-from .leases import TTL_LEASE_DEFAULT, RegistroLeases
+from .leases import TTL_LEASE_DEFAULT, Lease, RegistroLeases
 from .retention import limpar_arquivos_antigos
 from .state import EstadoProcessados, chave_arquivo
 
@@ -75,6 +76,8 @@ class Varredura:
         logger: logging.Logger | None = None,
         leases: RegistroLeases | None = None,
         settle_segundos: float = SETTLE_SEGUNDOS_DEFAULT,
+        ttl_lease: int = TTL_LEASE_DEFAULT,
+        ao_concluir: Callable[[Path], None] | None = None,
     ):
         self.agent_name = agent_name
         self.diretorio = Path(diretorio)
@@ -87,6 +90,10 @@ class Varredura:
         # None = sem coordenação entre réplicas (uma réplica só). Ver B-01.
         self.leases = leases
         self.settle_segundos = settle_segundos
+        self.ttl_lease = ttl_lease
+        # Roda APÓS marcar como processado (ex.: Redator apaga o bruto, S-02).
+        # Falha aqui não reintroduz o arquivo na fila.
+        self.ao_concluir = ao_concluir
         # chave -> (assinatura vista, monotonic de quando foi vista pela 1ª vez)
         self._vistos: dict[str, tuple[Assinatura, float]] = {}
 
@@ -202,24 +209,98 @@ class Varredura:
                 if self.leases is not None and lease is None:
                     self.log.debug("lease ocupado por outra replica: %s", caminho)
                     continue
+                renovador: _RenovadorLease | None = None
                 try:
+                    if lease is not None:
+                        # Renovação em thread: um processamento maior que o TTL
+                        # (LLM lento, API externa) sem isto deixava o lease
+                        # expirar NO MEIO do trabalho e outra réplica assumia —
+                        # entrega em duplicata com o primeiro pod ainda vivo.
+                        # `self.leases` não é None aqui: lease só existe com ele.
+                        assert self.leases is not None
+                        renovador = _RenovadorLease(
+                            lease, self.leases, intervalo=max(self.ttl_lease / 3.0, 1.0)
+                        )
+                        renovador.iniciar()
                     self.processar(caminho)
+                except Exception as e:  # noqa: BLE001 - agente pode falhar em qualquer coisa
+                    self._registrar_falha(caminho, e, "processamento")
+                    continue
                 finally:
                     if lease is not None:
+                        if renovador is not None:
+                            renovador.parar()
                         lease.liberar()
-            except Exception as e:  # noqa: BLE001 - agente pode falhar em qualquer coisa
-                self._registrar_falha(caminho, e, "processamento")
-                continue
 
-            self.estado.marcar(chave)
-            self.processados_sessao += 1
-            processados_agora += 1
-            self.ultimo_processamento = time.strftime("%Y-%m-%dT%H:%M:%S")
-            self._aguardar_ate.pop(chave, None)
-            self._tentativas.pop(chave, None)
-            self.log.info("concluido: %s", caminho)
+                self.estado.marcar(chave)
+                self.processados_sessao += 1
+                processados_agora += 1
+                self.ultimo_processamento = time.strftime("%Y-%m-%dT%H:%M:%S")
+                self._aguardar_ate.pop(chave, None)
+                self._tentativas.pop(chave, None)
+                self.log.info("concluido: %s", caminho)
+                if self.ao_concluir is not None:
+                    try:
+                        self.ao_concluir(caminho)
+                    except Exception as e:  # noqa: BLE001 - pós-conclusão não reintroduz o arquivo
+                        self.log.warning("ao_concluir falhou para %s: %s", caminho, e)
+            except Exception as e:  # noqa: BLE001 - nada desta seção derruba a varredura
+                self.log.error("falha inesperada ao concluir %s: %s", caminho, e)
+                continue
         self._limpar_vistos(vistas)
         return processados_agora
+
+
+class _RenovadorLease:
+    """
+    Renova o lease do arquivo em processamento até que o trabalho termine.
+
+    Um processamento maior que o TTL do lease (LLM lento, API externa lenta)
+    fazia o lease expirar com o pod ainda trabalhando: outra réplica assumia,
+    entregava o efeito externo em duplicata e o primeiro pod marcava o estado
+    por cima. A renovação periódica mantém o lease válido enquanto o dono vive;
+    se uma renovação falhar (lease tomado por outrem), o dono sabe e o log
+    registra — o arquivo pode ser entregue duas vezes e precisa de auditoria.
+    """
+
+    def __init__(
+        self,
+        lease: "Lease",
+        registro: "RegistroLeases",
+        intervalo: float,
+        logger: logging.Logger | None = None,
+    ):
+        self.lease = lease
+        self.registro = registro
+        self.intervalo = max(intervalo, 1.0)
+        self.log = logger or logging.getLogger("lease-renovador")
+        self._pare = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def iniciar(self) -> None:
+        self._thread = threading.Thread(
+            target=self._laco, name="lease-renovador", daemon=True
+        )
+        self._thread.start()
+
+    def _laco(self) -> None:
+        while not self._pare.wait(self.intervalo):
+            try:
+                if not self.lease.renovar(self.registro):
+                    # Lease perdido para outra réplica: não há mais o que
+                    # renovar. O processamento em curso pode duplicar efeito.
+                    self.log.warning(
+                        "lease perdido durante processamento: %s", self.lease.caminho
+                    )
+                    return
+            except OSError as e:  # PVC com instabilidade: tenta de novo no ciclo
+                self.log.debug("renovacao falhou (vai tentar de novo): %s", e)
+
+    def parar(self) -> None:
+        self._pare.set()
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+            self._thread = None
 
 
 def rodar_watcher(
@@ -236,6 +317,7 @@ def rodar_watcher(
     ttl_lease: int = TTL_LEASE_DEFAULT,
     settle_segundos: float = SETTLE_SEGUNDOS_DEFAULT,
     retention_days: float = 0.0,
+    ao_concluir: Callable[[Path], None] | None = None,
 ) -> None:
     """
     Executa o laço de polling até ser interrompido (SIGINT/SIGTERM).
@@ -279,6 +361,8 @@ def rodar_watcher(
         logger=log,
         leases=leases,
         settle_segundos=settle_segundos,
+        ttl_lease=ttl_lease,
+        ao_concluir=ao_concluir,
     )
 
     try:

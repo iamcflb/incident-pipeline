@@ -1,6 +1,6 @@
 # Backlog
 
-Estado: **v1.0.0-beta.1** (`main`). 219 testes, `ruff` e `mypy` verdes,
+Estado: **v1.0.0-beta.1** (`main`). 335 testes, `ruff` e `mypy` verdes,
 `helm lint` + `helm template` e `make e2e` validando entrega real. Todos os
 itens **B-01 a B-11** resolvidos; **B-12** (cobertura) e os itens de Fase 2
 seguem abertos, junto com os novos **B-13 a B-20** definidos para a v1.0.0.
@@ -298,6 +298,23 @@ escondia o problema. Corrigido criando o Secret canônico; o órfão foi removid
   `google_chat` e o Discord exige preencher o secret à mão. Alinhar o default e
   documentar o caminho único.
 
+- **B-14 · Política de dados para LLM externo — RESOLVIDO.** Documentada em
+  `docs/politica-dados-llm.md` (opt-in `USAR_LLM=false`, sanitização obrigatória,
+  classificação de provedores e auditoria via `origem_analise`).
+- **B-15 · Timeout explícito no cliente LLM — RESOLVIDO.** `LLM_TIMEOUT_SECONDS`
+  (default `60`) e `LLM_MAX_RETRIES` (default `1`) passados ao cliente OpenAI/Anthropic.
+  **Com a remoção do kustomize, a declaração vive só no Helm** (`deployments.yaml`
+  + `values.yaml`); o watcher aceita também os nomes antigos em português
+  (`LLM_TIMEOUT_SEGUNDOS`/`LLM_MAX_TENTATIVAS`) para não quebrar deploy existente.
+- **B-21 · Gestão de secret que não zera — RESOLVIDO de forma estrutural.**
+  Com o caminho único, o chart não cria `Secret`: ele recebe `existingSecret`.
+  O `$patch: delete` do overlay de prod deixou de ser necessário, e
+  `test_chart_nao_cria_secret` impede que um Secret vazio volte.
+- **B-22 · Paridade de canais — RESOLVIDO.** `DISCORD_WEBHOOK_URL` no Helm
+  (`deployments.yaml` e `values.yaml`), alinhando compose e chart. O default de
+  `CANAIS` subiu para `discord` (o canal efetivamente configurado); Google Chat
+  continua suportado.
+
 ### RESOLVIDO em 2026-12-19 — B-25 · prompt de execução no rodapé
 
 O card entregue respondia "o que quebrou", não "como corrigir". Agora o rodapé
@@ -363,3 +380,129 @@ orçamento de texto e o excedente sai da descrição.
 - Streaming no Redator para logs >50 MB.
 - S3/Kafka (ADR 002 Fase 2): retomar quando o PVC `ReadWriteOnce` limitar escala multi-nó.
 - HPA/KEDA (ADR 005): depende de fila compartilhada/Kafka para escalar réplicas além de PVC RWO.
+
+---
+
+## Plano de segurança (2026-12-16) — itens resolvidos nesta árvore
+
+Origem: "Plano de ação de segurança e execução — incident-pipeline" (base 159c8cf).
+Correções de código e testes já aplicadas; o que falta é deployment (segredos reais,
+Vault/SealedSecrets, proxy de egress) e o go-live por fase.
+
+### Resolvido
+
+- **S-03 · Lease (fase 1.3)** — três corridas corrigidas em
+  `shared/src/agent_shared/leases.py`, cada uma com teste determinístico que
+  falhava antes (`TestCorridasDoPlanoSeguranca`):
+  1. perdedor da disputa por `rename` recebia Lease e processava em paralelo
+     com o vencedor — agora `reivindicar` devolve `None`;
+  2. lease sem `dono.json` (fresta de criação) era tomado na hora — agora há
+     carência de 5s pelo mtime (`CARENCIA_SEM_DONO_DEFAULT`);
+  3. `liberar()` apagava lease de outro dono — agora confere o `dono.json`.
+  **Renovação de lease** (fase 1.3.4): processamentos maiores que o TTL
+  mantêm o lease vivo via thread renovadora (`_RenovadorLease` no watcher,
+  TTL/3 de intervalo). Fase 0 do plano (1 réplica em prod/hml) aplicada nos
+  overlays; reverter para N réplicas só depois de deployar este código.
+- **S-04 · Ingest fail-closed (fase 1.4)** — `criar_ingest_server` recusa
+  subir sem `INGEST_AUTH_TOKEN` quando `INGEST_ENV != local` (RuntimeError no
+  boot; pod nunca fica Ready). Rate limit por janela (429) e timeout de
+  leitura (408) implementados. k8s base declara `INGEST_ENV=hml`; chart Helm
+  usa `hml` com `existingSecret` e `local` sem.
+- **S-01 · Redação (fase 1.1)** — padrões novos em
+  `shared/src/agent_shared/utils.py`: chaves compostas (`DB_PASSWORD=`,
+  `fs.s3a.secret.key=`, `keyStorePassword=`), flags de CLI com espaço
+  (`--password X`), properties Spark (`executorEnv.PASSWORD valor`) e webhooks
+  (Discord, Teams/Office, Slack, Google Chat). Customizados agora têm
+  prioridade sobre os defaults. Corpus: `shared/tests/test_redacao_seguranca.py`.
+  **Nota do plano corrigida:** `DB_PASSWORD=` e `keyStorePassword=` JÁ eram
+  redatados; os casos que vazavam de fato eram `fs.s3a.secret.key=`,
+  `--password X` e webhooks.
+- **S-02 · Bruto (fase 1.2)** — Redator apaga o bruto após publicar o
+  `_limpo.txt` (`ao_concluir` no watcher, teste em
+  `tests/integration/test_bruto_ciclo_vida.py`); falha de processamento move o
+  bruto para `<STATE_DIR>/quarentena/`, expirável por `RETENTION_DAYS`.
+- **LLM desligado por padrão (fase 0/LLM)** — `EspecialistaConfig.usar_llm`
+  agora é `False` na biblioteca (antes `True`: uso fora do k8s ligava LLM sem
+  aprovação). Contrato: `shared/tests/test_llm_default.py`.
+- **S-06 · CI (fase 3, parcial)** — todas as actions fixadas por SHA,
+  `permissions: contents: read` global, job `security-scanning` (gitleaks +
+  pip-audit) e job `scan-images` (Trivy constrói sem publicar e bloqueia CVE
+  crítico/alto com correção disponível) antes do `build-images`. Contrato:
+  `tests/integration/test_ci_seguranca.py`. Pendente no S-06: imagem base por
+  digest, SBOM/assinatura (cosign), deploy por digest e GitOps.
+
+### Aberto (das fases 2–4 do plano)
+
+- Restringir ingress/egress por namespaceSelector e proxy de saída (S-05).
+- Vault/SealedSecrets + rotação de 90 dias (B-21 relacionado).
+- SBOM, assinatura de imagem (cosign) e deploy por digest.
+- **Janela at-least-once**: pod morto entre o efeito externo e
+  `estado.marcar()` reentrega após o TTL. Mitigação do lado do receptor:
+  usar o `pipeline_id` como idempotency key no Jira/canal. Risco aceito até lá.
+- Runbook de vazamento e piloto com revisão humana (fase 4).
+
+### Propostas de segurança em avaliação (AppSec, LLM e DevSecOps — 16/dez)
+
+Avaliadas contra o código antes de virar item: nada aqui é hipótese.
+
+- **B-29 · Rate limit do ingest não era ligado em produção — RESOLVIDO**
+  O handler tinha a lógica completa (janela fixa por IP, 429, limpeza de
+  janelas velhas) e o plano 1.4.3 a descrevia como entregue, mas o `main()` do
+  `redator.ingest` nunca passava `rate_limit` para `criar_ingest_server` — o
+  processo real rodava sempre com `rate_max=0` ("sem limite", estado que o
+  próprio código diz valer só em local). Corrigido em três frentes:
+  `resolver_rate_limit()` decide o default (fora de `local`: 120 req/60s por
+  IP; `local`: sem limite, dev não paga o imposto; `INGEST_RATE_MAX=0`
+  desliga explicitamente; janela ≤ 0 com max > 0 recusa subir), o `main()`
+  passa o resultado ao servidor, e kustomize base (`INGEST_RATE_MAX=120`,
+  `INGEST_RATE_WINDOW=60`), chart Helm (`ingest.rateMax`/`rateWindow` nos
+  values) e compose (`INGEST_RATE_MAX=0` explícito em dev) declaram a env.
+  Contrato: `agents/redator/tests/test_ingest_auth.py::TestResolverRateLimit`
+  (8 testes, incluindo um que intercepta o `criar_ingest_server` para provar
+  que o fio está amarrado) e `test_manifests_seguranca.py::TestRateLimitNoManifesto`
+  (6 testes: main liga, base não nasce com 0, values padrão positivo, compose
+  declara o zero explícito).
+- **B-30 · PII/LGPD e entropia na redação — ABERTO (Média)**
+  Hoje a redação é 100% regex por formato (S-01) + truffleHog3 **opcional**
+  (`--trufflehog`, `store_true`: OFF por default em todos os ambientes). O
+  corpus de S-01 cobre formatos, não conteúdo: faltam (a) mascaramento de
+  PII (CPF, e-mail, principals Kerberos, IPs e hostnames internos — § Dados
+  e redação do plano); (b) detector de entropia de Shannon como rede de
+  segurança para segredos genéricos que nenhum formato cobre (`cfg = <40
+  chars>`, base64 sem prefixo). Custo: um slot na camada `redatar_texto`
+  (o contrato já aceita `padroes: list[tuple]`); o risco é FP em hex/base64
+  legítimo do log — medir antes (plano 1.1.4: FP destrói diagnóstico).
+- **B-31 · Output guardrails do Especialista — ABERTO (Média)**
+  A saída do LLM já é confinada: extração de JSON isolada
+  (`_extrair_json_llm`), schema implícito (erro → fallback estático), campos
+  truncados (`[:1000]`, listas ≤ 10×500), anti-injection no system prompt e
+  delimitação `<INCIDENT_LOG>` (conteúdo ≤ 4000 chars). Falta para o
+  guardrail completo: schema **declarado** (pydantic em vez de KeyError) e
+  regra de conteúdo perigoso na `solucao_sugerida` (rejeitar/marcar strings
+  com `kubectl delete`, `rm -rf`, `--force`, `curl | sh`). Como o
+  Especialista só sugere (o Handoff entrega texto no ticket; nada é
+  executado), o guardrail é de **conteúdo do ticket**, não de execução.
+- **B-32 · SSRF no `post_webhook` do Handoff — ABERTO (Média, dependente de contexto)**
+  `post_webhook` (38 linhas) é um wrapper fino de `requests.post`: não valida
+  o IP resolvido do destino; `HTTP_IP_FAMILY` controla família, não destino.
+  Hoje o risco é limitado: a URL vem de Secret (webhook do canal), não de
+  input do usuário, e o ingress do handoff é default-deny. Se o webhook
+  passar a ser configurável por UI/API, a superfície muda de classe — aí o
+  bloqueio de IP privado/link-local/metadata (169.254.169.254, 10/8,
+  172.16/12, 192.168/16, ::1, fc00::/7, fe80::/10) vira obrigatório,
+  resolvendo DNS antes e depois do redirect (`allow_redirects=False`).
+  Custo baixo; decidir quando implementar.
+- **B-33 · Regras `S` (bandit) no Ruff — ABERTO (Baixa)**
+  Medido hoje (ruff 0.17.7, `--select S --isolated`): **7 achados, todos
+  benignos e intencionais** — 3× S104 (bind 0.0.0.0 no ingest/health,
+  obrigatório em container), 1× S101 (`assert` de narrowing do mypy,
+  `watcher.py:220`), 2× S110 (`except: pass` com fallback deliberado).
+  Ativar: `select += ["S"]` nos 6 ruff.toml + ~7 `# noqa` justificados
+  (ou per-file-ignores). Não achou bug real: é gate de regressão.
+- **B-34 · HMAC no webhook do Alertmanager — ABERTO (Média)**
+  O `/alerts/alertmanager` usa o mesmo Bearer do `/ingest` (S-04,
+  `hmac.compare_digest`). HMAC do corpo (RFC 2104) com segredo por origem +
+  timestamp anti-replay é a versão forte do "um token por origem" (§
+  Identidade do plano). Não bloqueia: o Alertmanager não assina webhook
+  nativamente — precisa de relay/sidecar assinador; avaliar custo
+  operacional antes de implementar.

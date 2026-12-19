@@ -182,7 +182,7 @@ Se aparecer `VAZIO`, reaplique a URL (§2).
 
 ```bash
 cd /home/cflb/workz/iamcflb/ideias-perigosas/incident-pipeline
-make test-fast      # 219 testes, ~13s
+make test-fast      # 335 testes, ~3min
 make lint && make typecheck
 make e2e            # 4 watchers + ingest, exige entrega real no webhook
 

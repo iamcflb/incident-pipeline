@@ -7,7 +7,7 @@ segurança.
 ## Antes de abrir um PR
 
 ```bash
-make test-fast      # 219 testes, ~13s
+make test-fast      # 335 testes, ~3min
 make lint           # ruff (por pacote + tests/integration + scripts)
 make typecheck      # mypy (roda por pacote)
 make e2e            # ingest HTTP -> 4 watchers -> entrega real no webhook

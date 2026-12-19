@@ -209,20 +209,23 @@ class TriadorConfig(AgentConfig):
 
 class EspecialistaConfig(AgentConfig):
     role: Literal[AgenteRole.ESPECIALISTA] = AgenteRole.ESPECIALISTA
-    usar_llm: bool = True
-    # Sem default de modelo: o provedor é escolha de ambiente, não da lib.
-    # Um default como "gpt-4" mentia sobre o que roda e mascarava config ausente.
+    # False por padrão (plano de segurança, fase 0): "LLM desligado por
+    # default" vale para a BIBLIOTECA, não só para os manifests k8s. Antes o
+    # k8s/compose forçavam false, mas qualquer uso fora deles (make
+    # run-pipeline, outro consumer do pacote) subia com LLM ligado — e a
+    # análise ia, sem aprovação, ao provedor externo configurado.
+    usar_llm: bool = False
+    # Sem default de modelo: o provedor é escolha de ambiente, não da lib. Um
+    # default como "gpt-4" mentia sobre o que roda e mascarava config ausente
+    # (ver `_init_llm`: modelo vazio agora loga erro e não chama ninguém).
     modelo_llm: str = ""
     llm_base_url: str | None = None
     base_conhecimento_path: str | None = None
-    # B-15: o default do SDK OpenAI é 10 MINUTOS. Sem limite explícito, um
-    # provedor lento (ou pendurado) segura a fila do especialista por minutos e
-    # o incidente fica sem análise e sem notificação nesse intervalo. 60s é
-    # folgado para uma análise curta e curto o bastante para cair no fallback
-    # estático em vez de travar.
+    # B-15: o default do SDK OpenAI é 10 MINUTOS com retry. Sem limite explícito,
+    # um provedor lento segura a fila de incidentes por minutos. 60s cobre uma
+    # análise curta e cai no fallback estático em vez de travar.
     llm_timeout_segundos: float = 60.0
-    # Uma tentativa: retry automático do SDK multiplicaria o tempo de espera
-    # pelo número de tentativas, que é exatamente o que este limite evita.
+    # Uma tentativa: retry do SDK multiplicaria o tempo de espera.
     llm_max_tentativas: int = 1
 
 

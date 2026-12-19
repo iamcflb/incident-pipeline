@@ -10,7 +10,7 @@ image:
 imagePullSecrets: []
 
 # Secret já existente no namespace contendo chaves opcionais:
-# google-chat-webhook-url, slack-webhook-url, teams-webhook-url,
+# google-chat-webhook-url, discord-webhook-url, slack-webhook-url, teams-webhook-url,
 # jira-url, jira-user, jira-token, smtp-host, smtp-port, smtp-user,
 # smtp-pass, email-from, email-to, openai-api-key, anthropic-api-key,
 # ingest-auth-token.
@@ -98,9 +98,9 @@ agents:
     # Para LLM local/corporativo OpenAI-compatible (Ollama, vLLM, LiteLLM):
     llmBaseUrl: ""
     # B-15: o default do SDK é 10min COM retry, e isso segura a fila de
-    # incidentes. 60s + 1 tentativa cai no fallback estatico em vez de travar.
-    llmTimeoutSegundos: "60"
-    llmMaxTentativas: "1"
+    # incidentes. 60s + 1 tentativa cai no fallback estático em vez de travar.
+    llmTimeoutSeconds: 60
+    llmMaxRetries: 1
     resources:
       requests:
         cpu: 100m
@@ -133,6 +133,10 @@ ingest:
   replicas: 1
   port: 8081
   maxBytes: "2097152"
+  # Rate limit (B-29): janela fixa por IP, 429 ao exceder. 0 desliga —
+  # recomendado só em ambiente local/dev.
+  rateMax: "120"
+  rateWindow: "60"
   resources:
     requests:
       cpu: 50m

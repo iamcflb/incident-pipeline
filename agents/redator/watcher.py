@@ -48,6 +48,52 @@ def processar(bruto_path: Path) -> None:
     agente.processar(bruto_path, limpo_path)
 
 
+def apagar_bruto_se_publicado(bruto_path: Path) -> None:
+    """
+    Apaga o bruto após o `_limpo.txt` publicado (fase 1.2.1 do plano, S-02).
+
+    O bruto contém os segredos que a redação removeu — é o artefato mais
+    sensível do PVC. Ficava em `/data/in` para sempre (retention_days=0), ao
+    alcance de qualquer agente e de `kubectl exec`. A cópia segura agora é o
+    `_limpo.txt`; sem o bruto, o estado de idempotência mantém o arquivo fora
+    da fila. Falha ao apagar NÃO falha o processamento (o limpo já está fora).
+    """
+    try:
+        bruto_path.unlink(missing_ok=True)
+        logger.info("bruto apagado após redação: %s", bruto_path.name)
+    except OSError as e:
+        logger.warning("não apaguei o bruto %s: %s (retém em /data/in)", bruto_path, e)
+
+
+def quarentena(bruto_path: Path) -> Path:
+    """
+    Move bruto com falha para quarentena (fase 1.2.2 do plano de segurança).
+
+    Em falha de processamento o bruto não pode continuar em `/data/in` (dir
+    que todos os agentes leem) nem ser apagado (única cópia para diagnóstico).
+    Vai para `<STATE_DIR>/quarentena/`, expirado pelo `limpar_quarentena`.
+    """
+    destino_dir = STATE_DIR / "quarentena"
+    destino_dir.mkdir(parents=True, exist_ok=True)
+    destino = destino_dir / bruto_path.name
+    try:
+        os.replace(bruto_path, destino)
+    except OSError:
+        # PVC instável: melhor deixar em /data/in (o watcher retenta) do que perder.
+        return bruto_path
+    logger.info("bruto em quarentena: %s -> %s", bruto_path, destino)
+    return destino
+
+
+def limpar_quarentena(retention_days: float, agora: float | None = None) -> int:
+    """Expira arquivos em quarentena. `retention_days <= 0` mantém para sempre."""
+    if retention_days <= 0:
+        return 0
+    from agent_shared.retention import limpar_arquivos_antigos
+
+    return limpar_arquivos_antigos(STATE_DIR / "quarentena", retention_days, agora=agora)
+
+
 def _retention_days() -> float:
     """Dias de retenção dos artefatos no diretório observado.
 
@@ -72,6 +118,7 @@ def main() -> None:
         estado_path=STATE_DIR / "processed-redator.json",
         porta_health=int(os.getenv("HEALTH_PORT", "8080")),
         retention_days=_retention_days(),
+        ao_concluir=apagar_bruto_se_publicado,
         logger=logger,
     )
 

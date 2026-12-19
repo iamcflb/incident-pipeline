@@ -16,6 +16,11 @@ env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
 
+# Fase 3 do plano de segurança (S-06): permissão mínima global; jobs que
+# precisam de mais (build-images: packages) sobrescrevem localmente.
+permissions:
+  contents: read
+
 jobs:
   # ===================== Shared Library =====================
   test-shared:
@@ -25,10 +30,10 @@ jobs:
       run:
         working-directory: ./shared
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -48,7 +53,7 @@ jobs:
         run: pytest tests -v --cov=agent_shared --cov-report=xml
 
       - name: Upload coverage
-        uses: codecov/codecov-action@v3
+        uses: codecov/codecov-action@ab904c41d6ece82784817410c45d8b8c02684457 # v3
         with:
           files: ./shared/coverage.xml
           flags: shared
@@ -61,10 +66,10 @@ jobs:
       run:
         working-directory: ./agents/redator
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -85,7 +90,7 @@ jobs:
         run: pytest tests -v --cov=redator --cov-report=xml
 
       - name: Upload coverage
-        uses: codecov/codecov-action@v3
+        uses: codecov/codecov-action@ab904c41d6ece82784817410c45d8b8c02684457 # v3
         with:
           files: ./agents/redator/coverage.xml
           flags: redator
@@ -98,10 +103,10 @@ jobs:
       run:
         working-directory: ./agents/triador
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -122,7 +127,7 @@ jobs:
         run: pytest tests -v --cov=triador --cov-report=xml
 
       - name: Upload coverage
-        uses: codecov/codecov-action@v3
+        uses: codecov/codecov-action@ab904c41d6ece82784817410c45d8b8c02684457 # v3
         with:
           files: ./agents/triador/coverage.xml
           flags: triador
@@ -135,10 +140,10 @@ jobs:
       run:
         working-directory: ./agents/especialista
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -159,7 +164,7 @@ jobs:
         run: pytest tests -v --cov=especialista --cov-report=xml
 
       - name: Upload coverage
-        uses: codecov/codecov-action@v3
+        uses: codecov/codecov-action@ab904c41d6ece82784817410c45d8b8c02684457 # v3
         with:
           files: ./agents/especialista/coverage.xml
           flags: especialista
@@ -172,10 +177,10 @@ jobs:
       run:
         working-directory: ./agents/handoff
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -196,7 +201,7 @@ jobs:
         run: pytest tests -v --cov=handoff --cov-report=xml
 
       - name: Upload coverage
-        uses: codecov/codecov-action@v3
+        uses: codecov/codecov-action@ab904c41d6ece82784817410c45d8b8c02684457 # v3
         with:
           files: ./agents/handoff/coverage.xml
           flags: handoff
@@ -208,10 +213,10 @@ jobs:
     name: Test Integration
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -231,7 +236,7 @@ jobs:
           pip install -e "./agents/handoff[dev]"
 
       - name: Set up Helm
-        uses: azure/setup-helm@v4
+        uses: azure/setup-helm@bf6a7d304bc2fdb57e0331155b7ebf2c504acf0a # v4
 
       - name: Lint integration tests and scripts
         run: ruff check tests/integration scripts
@@ -242,10 +247,134 @@ jobs:
       - name: Run E2E watchers smoke test
         run: python scripts/verify_watchers_e2e.py
 
+  # ===================== Security Scanning (fase 3, S-06) =====================
+  # Gitleaks no diff do PR e no histórico completo em push; pip-audit para
+  # dependências Python conhecidas. Um segredo sintético ou CVE alto bloqueia.
+  #
+  # gitleaks via BINÁRIO oficial (não a action): a gitleaks-action v2 exige
+  # license (GITLEAKS_LICENSE) em repositórios de ORGANIZAÇÃO — o repo é da
+  # org iamcflb e o job falhava em licenciamento, não em achado. O binário é
+  # MIT, respeita o gitleaks.toml do repo e a cadeia de confiança vira o
+  # checksum SHA-256 fixado abaixo (mesma técnica do Trivy no scan-images:
+  # tira o wrapper da cadeia e mata o risco de bump envenenado).
+  security-scanning:
+    name: Security Scanning
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0  # gitleaks precisa do histórico em push
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      # v8.30.1, linux_x64. Confere o checksum oficial ANTES de executar:
+      # o download comprometido não passa do sha256sum -c.
+      - name: Gitleaks (binário oficial + checksum)
+        run: |
+          VERSAO="8.30.1"
+          SHA256_ESPERADO="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+          curl -sSfL -o gitleaks.tgz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${VERSAO}/gitleaks_${VERSAO}_linux_x64.tar.gz"
+          echo "${SHA256_ESPERADO}  gitleaks.tgz" | sha256sum --check --strict -
+          tar -xzf gitleaks.tgz gitleaks
+          ./gitleaks version
+
+      # No PR: só o diff (novo). No push: histórico completo. O --redact
+      # evita imprimir o segredo achado no log.
+      - name: Gitleaks (varredura)
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            ./gitleaks detect --source . --config gitleaks.toml --redact --verbose --log-opts="--no-merges --max-count=1"
+          else
+            ./gitleaks detect --source . --config gitleaks.toml --redact --verbose
+          fi
+
+      - name: pip-audit (CVEs nas dependências)
+        run: |
+          pip install pip-audit
+          # Audita os extras que a imagem instala (handoff: slack, jira, llm).
+          pip install -q "./shared" "./agents/redator" "./agents/triador" \
+            "./agents/especialista[llm]" "./agents/handoff[slack,jira]" || true
+          pip-audit --skip-editable -l --desc
+
+      - name: pip-audit (CVEs nas dependências)
+        run: |
+          pip install pip-audit
+          # Audita os extras que a imagem instala (handoff: slack, jira, llm).
+          pip install -q "./shared" "./agents/redator" "./agents/triador" \
+            "./agents/especialista[llm]" "./agents/handoff[slack,jira]" || true
+          pip-audit --skip-editable -l --desc
+
+  # ===================== Image Scanning (fase 3, S-06) =====================
+  # Trivy constrói cada imagem SEM publicar (push: false, load: true) e
+  # bloqueia CVE crítico/alto COM correção disponível (ignore-unfixed). O
+  # build-images só roda depois: imagem vulnerável não chega ao registry.
+  #
+  # Binário oficial fixado por checksum SHA-256 (abaixo) em vez da action:
+  # em 03/2026 as tags do trivy-action foram envenenadas (75 de 76 reescritas
+  # com um credential stealer) e os binários 0.69.4-0.69.6 também vieram
+  # comprometidos. O 0.69.3 é a última versão íntegra; o checksum é a âncora
+  # — bump exige conferir a release oficial e trocar os dois juntos.
+  scan-images:
+    name: Scan Images (Trivy)
+    needs: [test-shared, test-redator, test-triador, test-especialista, test-handoff, test-integration, security-scanning]
+    runs-on: ubuntu-latest
+    strategy:
+      # Um agente com CVE não cancela a varredura dos outros: os 4 relatórios
+      # ficam no log para triagem de uma vez.
+      fail-fast: false
+      matrix:
+        agent: [redator, triador, especialista, handoff]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      # Mesmo build do build-images (contexto na raiz, mesmo cache gha), mas
+      # local. O cache escrito aqui acelera o push do build-images depois.
+      - name: Build (sem publicar)
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
+        with:
+          context: .
+          file: ./agents/${{ matrix.agent }}/Dockerfile
+          push: false
+          load: true
+          tags: agent-${{ matrix.agent }}:ci-scan
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Trivy via BINÁRIO oficial com checksum SHA-256 fixado, em vez da
+      # action: em 03/2026 as tags do trivy-action foram envenenadas (75 de
+      # 76 reescritas com um credential stealer) e o binário 0.69.4-0.69.6
+      # também veio comprometido. O 0.69.3 é a última versão íntegra; o
+      # checksum abaixo é a âncora — bump exige atualizar a linha com o
+      # checksum da release oficial conferida.
+      - name: Trivy (binário oficial + checksum)
+        run: |
+          VERSAO="0.69.3"
+          SHA256_ESPERADO="1816b632dfe529869c740c0913e36bd1629cb7688bd5634f4a858c1d57c88b75"
+          curl -sSfL -o trivy.tgz \
+            "https://github.com/aquasecurity/trivy/releases/download/v${VERSAO}/trivy_${VERSAO}_Linux-64bit.tar.gz"
+          echo "${SHA256_ESPERADO}  trivy.tgz" | sha256sum --check --strict -
+          tar -xzf trivy.tgz trivy
+          ./trivy --version
+
+      - name: Trivy (varredura)
+        run: >
+          ./trivy image --scanners vuln --severity CRITICAL,HIGH
+          --ignore-unfixed --exit-code 1 agent-${{ matrix.agent }}:ci-scan
+
   # ===================== Build & Push Images =====================
   build-images:
     name: Build & Push Docker Images
-    needs: [test-shared, test-redator, test-triador, test-especialista, test-handoff, test-integration]
+    needs: [test-shared, test-redator, test-triador, test-especialista, test-handoff, test-integration, security-scanning, scan-images]
     # Builda em push de main (demo), dev e tag v* (production).
     if: |
       github.event_name == 'push' &&
@@ -260,13 +389,13 @@ jobs:
       matrix:
         agent: [redator, triador, especialista, handoff]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       - name: Log in to Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -274,7 +403,7 @@ jobs:
 
       - name: Extract metadata
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         with:
           images: ${{ env.REGISTRY }}/${{ github.repository }}/agent-${{ matrix.agent }}
           # `latest: false` desliga o `latest` automático. O default (`auto`)
@@ -301,7 +430,7 @@ jobs:
             type=semver,pattern=production,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
 
       - name: Build and push
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
         with:
           # Contexto na RAIZ: os Dockerfiles fazem `COPY shared ./shared/`
           # (a lib comum fica fora de agents/<x>). Com context ./agents/<x>
@@ -336,7 +465,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: development
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Kubeconfig disponível?
         id: kube
         env:
@@ -372,7 +501,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: hml
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Kubeconfig disponível?
         id: kube
         env:
@@ -410,7 +539,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Kubeconfig disponível?
         id: kube
         env:

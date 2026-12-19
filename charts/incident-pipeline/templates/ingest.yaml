@@ -44,13 +44,26 @@ spec:
             - name: INGEST_MAX_BYTES
               value: {{ .Values.ingest.maxBytes | quote }}
             {{- if .Values.existingSecret }}
+            - name: INGEST_ENV
+              value: "hml"
             - name: INGEST_AUTH_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.existingSecret }}
                   key: ingest-auth-token
                   optional: true
+            {{- else }}
+            # Fail-closed (S-04): sem secret configurado, ambiente local —
+            # o processo sobe, mas o deploy em cluster deve definir existingSecret.
+            - name: INGEST_ENV
+              value: "local"
             {{- end }}
+            # Rate limit (B-29): ligado por padrão, ajustável por values.
+            # 0 desliga explicitamente.
+            - name: INGEST_RATE_MAX
+              value: {{ .Values.ingest.rateMax | quote }}
+            - name: INGEST_RATE_WINDOW
+              value: {{ .Values.ingest.rateWindow | quote }}
           ports:
             - name: http
               containerPort: {{ .Values.ingest.port }}

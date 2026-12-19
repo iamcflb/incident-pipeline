@@ -40,8 +40,14 @@ agente = EspecialistaAgent(
         base_conhecimento_path=os.getenv("BASE_CONHECIMENTO_PATH") or None,
         # B-15: limite explícito. Default do SDK é 10min com retry — segura a
         # fila de incidentes quando o provedor demora.
-        llm_timeout_segundos=float(os.getenv("LLM_TIMEOUT_SEGUNDOS", "60")),
-        llm_max_tentativas=int(os.getenv("LLM_MAX_TENTATIVAS", "1")),
+        # B-15: aceita o nome em inglês (padrão do projeto) e o antigo em
+        # português, para não quebrar deploy que já use qualquer um dos dois.
+        llm_timeout_segundos=float(
+            os.getenv("LLM_TIMEOUT_SECONDS", os.getenv("LLM_TIMEOUT_SEGUNDOS", "60"))
+        ),
+        llm_max_tentativas=int(
+            os.getenv("LLM_MAX_RETRIES", os.getenv("LLM_MAX_TENTATIVAS", "1"))
+        ),
         log_level="INFO",
     )
 )

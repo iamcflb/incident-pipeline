@@ -58,6 +58,10 @@ services:
       INGEST_MAX_BYTES: "2097152"
       # Vazio = sem autenticação (dev local). Preencha para exigir Bearer.
       INGEST_AUTH_TOKEN: ${INGEST_AUTH_TOKEN:-}
+      # Dev local: sem rate limit por padrão (o default do código é protegido
+      # fora de local). Ajuste no .env se quiser limite também no dev.
+      INGEST_RATE_MAX: ${INGEST_RATE_MAX:-0}
+      INGEST_RATE_WINDOW: ${INGEST_RATE_WINDOW:-60}
     ports:
       - "127.0.0.1:8081:8081"
     healthcheck:

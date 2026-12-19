@@ -150,6 +150,7 @@ make clean-local      # derruba e apaga ./data e os volumes
 | Sintoma | Causa / correção |
 |---|---|
 | `make incident` falha com 401 | `INGEST_AUTH_TOKEN` preenchido no `.env`; use `make incident` (lê o token) ou passe o `Authorization: Bearer` |
+| `make incident` falha com 429 | rate limit do ingest: no compose dev ele está **desligado** (`INGEST_RATE_MAX=0`); se você o ligou no `.env`, espere a janela ou aumente o limite (fora de local o default é 120 req/60 s por IP — B-29) |
 | Handoff "nenhum canal entregou", erro `Failed to resolve 'sink'` | o serviço `sink` não subiu: `make demo`, ou `make up` (o sink sobe em ambos) |
 | Entrega ilegível (`Permission denied`) em `data/out/entregas` | o sink grava com o UID do host; rode `make demo` de novo (o `export LOCAL_UID` do Makefile já faz isso) |
 | Incidente não anda em ~15s | é o tempo de settle+varredura (2s por ciclo, 10s de settle). Veja `make logs` |

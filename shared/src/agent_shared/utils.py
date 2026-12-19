@@ -250,6 +250,44 @@ PADROES_SENSIVEIS_DEFAULT = [
         r'(?i)(?:"?\b(?:private_key|ssh_key|cert)\b"?)\s*[:=]\s*(?:"[^"\r\n]+"|\'[^\'\r\n]+\'|[^\s,;]+)',
         "private_key",
     ),
+    # ===== S-01 (plano de segurança, fase 1.1): chaves COMPOSTAS =====
+    # O padrão `senha=...` acima exige que a CHAVE seja exatamente a palavra.
+    # Em identificadores compostos o sufixo quebra o match:
+    #   DB_PASSWORD=, APP_SECRET_KEY=, fs.s3a.secret.key=, keyStorePassword=
+    # Aqui a chave pode ser qualquer identificador que CONTENHA password/secret/
+    # token/credential (senioridade do sufixo manda), em k=v com separador
+    # EXPLÍCITO (`=` ou `:`). A forma com espaço fica nas flags de CLI abaixo —
+    # um espaço genérico ("password policy", "senha incorreta") não é segredo,
+    # e redigi-lo destruiria o diagnóstico (falso positivo medido no 1.1.4).
+    (
+        r'(?i)\b[A-Za-z0-9_.-]*(?:password|senha|secret|token|credential|keytab)[A-Za-z0-9_.-]*'
+        r'\s*[:=]\s*(?:"[^"\r\n]+"|\'[^\'\r\n]+\'|[^\s,;&]+)',
+        "senha",
+    ),
+    # ===== S-01: flags de CLI com espaço (--password X, -p X) =====
+    (
+        r'(?i)(?<![\w-])(?:--?)(?:password|senha|secret|token|api-key|apikey)\s+(?:"[^"\r\n]+"|\'[^\'\r\n]+\'|[^\s,;&]+)',
+        "senha",
+    ),
+    # ===== S-01: property Spark/Hadoop com espaço (executorEnv, sparkconf) =====
+    # `spark.executorEnv.PASSWORD valor` — a palavra sensível encerra o nome da
+    # property e o valor é o token seguinte.
+    (
+        r'(?i)\b[A-Za-z0-9_.-]*(?:executorEnv|SparkConf|hadoop_security)[A-Za-z0-9_.-]*'
+        r'(?:password|senha|secret|token)[A-Za-z0-9_.-]*\s+'
+        r'(?:"[^"\r\n]+"|\'[^\'\r\n]+\'|[^\s,;&]+)',
+        "senha",
+    ),
+    # ===== S-01: webhooks cuja URL INTEIRA é o segredo =====
+    # Discord, Teams/Office, Slack (já coberto acima, reforçado aqui para
+    # formas novas), Google Chat (idem) e qualquer path com token opaco.
+    (r"https://(?:canary\.)?discord(?:app)?\.com/api/webhooks/[^\s\"'<>]+", "webhook"),
+    (
+        r"https://(?:outlook\.office|webhook\.office)\.com/webhook[a-z0-9/-]*[^\s\"'<>]*",
+        "webhook",
+    ),
+    (r"https://hooks\.slack\.com/services/[^\s\"'<>]+", "webhook"),
+    (r"https://chat\.googleapis\.com/v1/spaces/[^\s\"'<>]+", "webhook"),
 ]
 
 
@@ -283,8 +321,16 @@ def carregar_padroes_customizados(
 
 
 def compilar_padroes(padroes_customizados: list[str] | None = None) -> list[tuple[re.Pattern, str]]:
-    """Compila regex patterns para redação."""
-    padroes = [(re.compile(p, re.IGNORECASE), label) for p, label in PADROES_SENSIVEIS_DEFAULT]
+    """
+    Compila regex patterns para redação.
+
+    Padrões customizados entram PRIMEIRO: são regras do ambiente (formatos
+    corporativos que o default não conhece) e têm a palavra final. Com o novo
+    padrão composto de S-01 (`chave_com_password=`), um default genérico podia
+    casar antes do custom e roubar o match (`[REDACTED:SENHA]` em vez de
+    `[REDACTED:CUSTOM]`), escondendo qual regra redigiu.
+    """
+    padroes: list[tuple[re.Pattern, str]] = []
 
     if padroes_customizados:
         for p in padroes_customizados:
@@ -293,6 +339,9 @@ def compilar_padroes(padroes_customizados: list[str] | None = None) -> list[tupl
             except re.error:
                 pass  # Ignora patterns inválidos
 
+    padroes.extend(
+        (re.compile(p, re.IGNORECASE), label) for p, label in PADROES_SENSIVEIS_DEFAULT
+    )
     return padroes
 
 

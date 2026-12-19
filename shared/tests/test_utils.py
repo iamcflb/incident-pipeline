@@ -77,12 +77,17 @@ class TestUtils:
             assert isinstance(label, str)
 
     def test_compilar_padroes_customizados(self):
-        """Testa compilação com padrões customizados."""
+        """Testa compilação com padrões customizados.
+
+        Customizados agora entram PRIMEIRO (têm prioridade sobre os defaults,
+        que poderiam casar antes e roubar o match — ex.: padrão composto S-01).
+        """
         custom = [r"minha_chave=[^\s]+"]
         padroes = compilar_padroes(custom)
         assert len(padroes) == len(PADROES_SENSIVEIS_DEFAULT) + 1
-        # Último deve ser o custom
-        assert padroes[-1][1] == "custom"
+        # Primeiro deve ser o custom (prioridade), defaults vêm depois.
+        assert padroes[0][1] == "custom"
+        assert padroes[1][1] != "custom"
 
     def test_redatar_texto_senha(self):
         """Testa redação de senha."""

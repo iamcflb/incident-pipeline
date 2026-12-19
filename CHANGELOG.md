@@ -24,6 +24,20 @@ Todas as mudanças relevantes deste projeto. Formato baseado em
 
 ### Adicionado
 
+- **Varredura de imagem com Trivy no CI (S-06)**: job `scan-images` constrói
+  cada imagem **sem publicar** e bloqueia CVE crítico/alto com correção
+  disponível antes do `build-images`. Trivy e gitleaks rodam via **binário
+  oficial fixado por checksum SHA-256** (Trivy 0.69.3, gitleaks 8.30.1): a
+  gitleaks-action exige license em repos de organização (o job falhava em
+  licenciamento, não em achado) e em 03/2026 as tags do trivy-action foram
+  envenenadas com um credential stealer — a âncora é o checksum da release
+  oficial, conferido antes de executar.
+- **Rate limit do ingest ligado por padrão em produção (B-29)**: o handler
+  sempre teve a lógica (janela fixa por IP, 429), mas o processo real rodava
+  com `rate_max=0`. Fora de ambiente `local` o default agora é 120 req/60s
+  por IP; `INGEST_RATE_MAX`/`INGEST_RATE_WINDOW` ajustam (0 desliga
+  explicitamente). Declarado no kustomize base, no chart Helm
+  (`ingest.rateMax`/`rateWindow`) e no compose (dev com `0` explícito).
 - **Landing page** (`docs/index.html`) + workflow `pages.yml`: página única
   autocontida (sem CDN, sem gerador de site), publicada no GitHub Pages.
   Apresenta problema, fluxo, instalação, canais e — principalmente — os
@@ -39,12 +53,16 @@ Todas as mudanças relevantes deste projeto. Formato baseado em
 
 ### Corrigido
 
+- **Rate limit do ingest estava desligado no processo real (B-29)**: a
+  lógica existia no handler (plano 1.4.3) mas o `main()` nunca a ligava.
+  Ver "Adicionado" — agora é default protegido fora de local, com contrato
+  de testes no fio (`main` → `criar_ingest_server`) e nos manifests.
 - **ADRs 002/003/005 prometiam o que não existe.** Estavam "Aceito" sem
   implementação; agora dizem explicitamente o que está pronto e o que não está,
   com data de verificação. O ADR 004 passou a "parcial" (RBAC granular e
   Vault/SealedSecrets não existem; PSS e NetworkPolicy existem).
 - **Contagem de testes divergia em 4 documentos** (144, 198, 206). Todos agora
-  dizem 219, com o tempo real de execução.
+  dizem o mesmo número, com o tempo real de execução.
 
 ### Mudado
 

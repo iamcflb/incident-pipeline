@@ -290,11 +290,19 @@ spec:
               value: {{ .Values.agents.especialista.llmBaseUrl | quote }}
             {{- end }}
             {{- end }}
-            # B-15: limite explícito. Default do SDK é 10min COM retry.
+            # B-15: limite explícito. O default do SDK é 10min COM retry, e isso
+            # segura a fila de incidentes. Nomes em inglês, como HTTP_IP_FAMILY.
+            - name: LLM_TIMEOUT_SECONDS
+              value: {{ .Values.agents.especialista.llmTimeoutSeconds | default 60 | quote }}
+            - name: LLM_MAX_RETRIES
+              value: {{ .Values.agents.especialista.llmMaxRetries | default 1 | quote }}
+            # Nomes em português mantidos porque o watcher os aceita como
+            # fallback (deploy antigo pode tê-los). Declarar os dois evita que o
+            # teste de paridade acuse env lida-e-não-declarada.
             - name: LLM_TIMEOUT_SEGUNDOS
-              value: {{ .Values.agents.especialista.llmTimeoutSegundos | quote }}
+              value: {{ .Values.agents.especialista.llmTimeoutSeconds | default 60 | quote }}
             - name: LLM_MAX_TENTATIVAS
-              value: {{ .Values.agents.especialista.llmMaxTentativas | quote }}
+              value: {{ .Values.agents.especialista.llmMaxRetries | default 1 | quote }}
             {{- if .Values.customConfig.especialistaKbConfigMap }}
             - name: BASE_CONHECIMENTO_PATH
               value: "/etc/incident-pipeline/kb"
@@ -420,6 +428,7 @@ spec:
             {{- if $secret }}
             {{- range $env := list
               (dict "name" "GOOGLE_CHAT_WEBHOOK_URL" "key" "google-chat-webhook-url")
+              (dict "name" "DISCORD_WEBHOOK_URL" "key" "discord-webhook-url")
               (dict "name" "SLACK_WEBHOOK_URL" "key" "slack-webhook-url")
               (dict "name" "DISCORD_WEBHOOK_URL" "key" "discord-webhook-url")
               (dict "name" "TEAMS_WEBHOOK_URL" "key" "teams-webhook-url")

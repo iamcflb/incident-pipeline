@@ -213,6 +213,13 @@ def main() -> int:
             "handoff não carregou conteúdo limpo do record sidecar"
         )
 
+        # S-02 (fase 1.2): o bruto, com o segredo original, é APAGADO depois do
+        # limpo publicado. O segredo não pode sobreviver em /data/in.
+        esperar(lambda: not _brutos_http(), "bruto apagado após redação (S-02)")
+        assert not any("segredo123" in p.read_text() for p in ENTRADA.glob("*") if p.is_file()), (
+            "segredo ainda legível em /data/in (S-02)"
+        )
+
         # Auth: sem o Bearer o ingest precisa recusar (401), senão qualquer um
         # no cluster injeta incidentes.
         try:

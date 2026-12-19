@@ -1,0 +1,31 @@
+# Gitleaks: regras padrão + allowlist justificada.
+#
+# Princípio: nada aqui silencia regra. Toda allowlist descreve POR QUE o
+# achado é falso-positivo e aponta o mecanismo que garante isso.
+#
+title = "incident-pipeline - gitleaks (regras padrão + allowlist do corpus sintético)"
+
+[extend]
+# Herda as regras padrão do gitleaks (o default do gitleaks-action).
+useDefault = true
+
+[allowlist]
+description = "Corpus sintético de teste da redação (S-01)"
+# Os fixtures de `test_redacao_seguranca.py` e `test_utils.py` são strings
+# feitas para CASAR com os regex da redação e NÃO são segredos: segmentos
+# deliberadamente fora do formato real (ex.: slack `services/<3 segmentos>`
+# sem o formato T+8/B+8/24-alnum real), valores "sintetico"/"Sintetica" e o
+# par de exemplo da documentação AWS. O mecanismo que garante: (1) os testes
+# exigem que eles sejam REDATADOS (nunca sobrevivem ao redator); (2) o formato
+# dos webhooks Slack evita o detector real. Detectores de terceiros (GitHub
+# Push Protection) acusam estes fixtures; o allowlist impede o CI de falhar
+# com falso-positivo. Nenhum valor real vive neste repositório: gitleaks no
+# histórico completo e Push Protection continuam valendo para todo o resto.
+paths = [
+    '''shared/tests/test_redacao_seguranca\.py''',
+    '''shared/tests/test_utils\.py''',
+    '''agents/redator/tests/test_redator\.py''',
+]
+regexes = [
+    '''AKIAIOSFODNN7EXAMPLE''',
+]

@@ -15,6 +15,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 import uuid
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,6 +23,59 @@ from pathlib import Path
 from typing import Any
 
 MAX_BYTES_DEFAULT = 2 * 1024 * 1024  # 2 MiB
+
+# B-29: rate limit padrão FORA do ambiente local. O handler sempre teve a
+# lógica (janela fixa por IP, 429), mas o `main()` nunca ligava — o processo
+# real rodava com `rate_max=0` ("sem limite", estado que o próprio código
+# diz valer só em local). Agora o default fora de local é protegido; dev e
+# testes locais não pagam o imposto.
+RATE_MAX_PADRAO_NAO_LOCAL = 120
+RATE_JANELA_PADRAO = 60.0
+
+
+def resolver_rate_limit(
+    ambiente: str,
+    rate_max_env: str | None = None,
+    rate_janela_env: str | None = None,
+) -> tuple[int, float] | None:
+    """
+    Decide o rate limit do ingest (B-29) a partir do ambiente e das envs
+    `INGEST_RATE_MAX` / `INGEST_RATE_WINDOW`.
+
+    - `local` sem env: sem limite (dev, compose e testes não mudam).
+    - fora de `local` sem env: `(120, 60.0)` — protegido por padrão.
+    - env explícita vence o default; `INGEST_RATE_MAX=0` desliga em qualquer
+      ambiente (escolha explícita do operador, análoga ao `INGEST_ENV=local`).
+    - `max > 0` exige janela `> 0` (a janela fixa divide por zero senão).
+    """
+    ambiente = ambiente or "local"
+    max_bruto = rate_max_env if rate_max_env is not None else os.getenv("INGEST_RATE_MAX")
+    janela_bruta = (
+        rate_janela_env if rate_janela_env is not None else os.getenv("INGEST_RATE_WINDOW")
+    )
+
+    if max_bruto is None or not max_bruto.strip():
+        if ambiente == "local":
+            return None
+        return (RATE_MAX_PADRAO_NAO_LOCAL, RATE_JANELA_PADRAO)
+
+    try:
+        maximo = int(max_bruto)
+    except ValueError as e:
+        raise ValueError(f"INGEST_RATE_MAX inválido: '{max_bruto}'") from e
+
+    janela = RATE_JANELA_PADRAO
+    if janela_bruta is not None and janela_bruta.strip():
+        try:
+            janela = float(janela_bruta)
+        except ValueError as e:
+            raise ValueError(f"INGEST_RATE_WINDOW inválido: '{janela_bruta}'") from e
+
+    if maximo > 0 and janela <= 0:
+        raise ValueError("INGEST_RATE_WINDOW deve ser > 0 quando INGEST_RATE_MAX > 0")
+    if maximo <= 0:
+        return None
+    return (maximo, janela)
 
 
 def formatar_alertmanager(payload: dict[str, Any]) -> tuple[str, int]:
@@ -86,6 +140,10 @@ class _IngestHandler(BaseHTTPRequestHandler):
     in_dir: Path = Path("/data/in")
     auth_token: str | None = None
     max_bytes: int = MAX_BYTES_DEFAULT
+    rate_max: int = 0  # 0 = sem limite (só permitido em ambiente local)
+    rate_janela: float = 0.0
+    timeout_leitura: float = 10.0
+    _rate_ochaves: dict = {}
 
     def _responder(self, codigo: int, corpo: dict[str, Any]) -> None:
         dados = json.dumps(corpo, ensure_ascii=False).encode("utf-8")
@@ -95,12 +153,48 @@ class _IngestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(dados)
 
+    def _rate_ok(self) -> bool:
+        """Janela fixa por IP (1.4.3). IP de pod é efêmero — o limite é por
+        sobrecarga, não por identidade; autenticação é a barreira real."""
+        if self.rate_max <= 0:
+            return True
+        agora = time.monotonic()
+        janela = int(agora / self.rate_janela)
+        chave = (self.client_address[0], janela)
+        contador = self._rate_ochaves.get(chave, 0) + 1
+        self._rate_ochaves[chave] = contador
+        # Limpeza: janelas anteriores não têm serventia.
+        if len(self._rate_ochaves) > 1024:
+            for k in [k for k in self._rate_ochaves if k[1] < janela]:
+                del self._rate_ochaves[k]
+        return bool(contador <= self.rate_max)
+
     def _autorizado(self) -> bool:
+        """Bearer constante-comparado (S-04). Vazio = autorizado só em local."""
         if not self.auth_token:
             return True
-        header = self.headers.get("Authorization", "")
+        header = str(self.headers.get("Authorization", ""))
         esperado = f"Bearer {self.auth_token}"
-        return hmac.compare_digest(header, esperado)
+        return bool(hmac.compare_digest(header, esperado))
+
+    def _ler_corpo_limitado(self, tamanho: int) -> bytes | None:
+        """
+        Lê o corpo com timeout e devolve bytes, ou None se o cliente não
+        completou o que prometeu (1.4.3b). BaseHTTPRequestHandler não impõe
+        timeout de leitura por requisição; um cliente lento prendia a thread
+        até o socket expirar (default: sem limite).
+        """
+        self.connection.settimeout(self.timeout_leitura)
+        recebido = b""
+        try:
+            while len(recebido) < tamanho:
+                pedaco = self.rfile.read(min(65536, tamanho - len(recebido)))
+                if not pedaco:
+                    return None  # cliente fechou sem completar
+                recebido += pedaco
+        except (TimeoutError, OSError):
+            return None
+        return recebido
 
     def do_GET(self) -> None:
         rota = self.path.split("?")[0]
@@ -113,6 +207,10 @@ class _IngestHandler(BaseHTTPRequestHandler):
         rota = self.path.split("?")[0]
         if rota not in ("/ingest", "/alerts/alertmanager"):
             self._responder(404, {"error": "not_found"})
+            return
+
+        if not self._rate_ok():
+            self._responder(429, {"error": "rate limit excedido"})
             return
 
         if not self._autorizado():
@@ -132,7 +230,10 @@ class _IngestHandler(BaseHTTPRequestHandler):
             self._responder(413, {"error": "payload too large", "max_bytes": self.max_bytes})
             return
 
-        bruto_bytes = self.rfile.read(tamanho)
+        bruto_bytes = self._ler_corpo_limitado(tamanho)
+        if bruto_bytes is None:
+            self._responder(408, {"error": "client did not send the full body"})
+            return
         try:
             texto_bruto = bruto_bytes.decode("utf-8")
         except UnicodeDecodeError:
@@ -180,8 +281,34 @@ def criar_ingest_server(
     port: int = 8081,
     auth_token: str | None = None,
     max_bytes: int = MAX_BYTES_DEFAULT,
+    ambiente: str | None = None,
+    rate_limit: tuple[int, float] | None = None,
+    timeout_leitura: float | None = None,
 ) -> ThreadingHTTPServer:
-    """Cria o servidor HTTP de ingestão (sem iniciar o loop, facilita testes)."""
+    """
+    Cria o servidor HTTP de ingestão (sem iniciar o loop, facilita testes).
+
+    Fail-closed (S-04, fase 1.4.1 do plano de segurança): fora de ambiente
+    `local`, exigir `auth_token` configurado — um ingest aberto em hml/prod é
+    um endpoint público que grava em `/data/in`, que o Redator lê e redata.
+    Levantar aqui mata o pod no boot (a probe de readiness nunca passa), que é
+    exatamente o comportamento que o plano pede.
+
+    Args:
+        ambiente: "local", "hml" ou "prod" (default: INGEST_ENV, senão "local").
+        rate_limit: (max_requests, janela_segundos). None = sem limite; em
+            produção vem de `resolver_rate_limit` (B-29: fora de local o
+            default é 120 req/60s por IP, desligável com INGEST_RATE_MAX=0).
+        timeout_leitura: segundos para o cliente completar o corpo prometido.
+    """
+    ambiente = ambiente or os.getenv("INGEST_ENV", "local")
+    if ambiente != "local" and not auth_token:
+        raise RuntimeError(
+            f"INGEST_AUTH_TOKEN ausente em ambiente '{ambiente}': o ingest "
+            "recusa subir aberto (fail-closed, S-04). Defina o secret ou rode "
+            "com INGEST_ENV=local."
+        )
+
     handler = type(
         "IngestHandler",
         (_IngestHandler,),
@@ -189,6 +316,10 @@ def criar_ingest_server(
             "in_dir": Path(in_dir),
             "auth_token": auth_token or None,
             "max_bytes": max_bytes,
+            "rate_max": rate_limit[0] if rate_limit else 0,
+            "rate_janela": rate_limit[1] if rate_limit else 0.0,
+            "_rate_ochaves": {},
+            "timeout_leitura": timeout_leitura or 10.0,
         },
     )
     servidor = ThreadingHTTPServer((host, port), handler)
@@ -202,9 +333,14 @@ def iniciar_ingest_server(
     port: int = 8081,
     auth_token: str | None = None,
     max_bytes: int = MAX_BYTES_DEFAULT,
+    ambiente: str | None = None,
+    rate_limit: tuple[int, float] | None = None,
+    timeout_leitura: float | None = None,
 ) -> ThreadingHTTPServer:
     """Sobe o servidor de ingestão em thread daemon."""
-    servidor = criar_ingest_server(in_dir, host, port, auth_token, max_bytes)
+    servidor = criar_ingest_server(
+        in_dir, host, port, auth_token, max_bytes, ambiente, rate_limit, timeout_leitura
+    )
     threading.Thread(target=servidor.serve_forever, name="ingest-http", daemon=True).start()
     return servidor
 
@@ -217,13 +353,24 @@ def main() -> int:
     parser.add_argument("--max-bytes", type=int, default=int(os.getenv("INGEST_MAX_BYTES", str(MAX_BYTES_DEFAULT))))
     args = parser.parse_args()
 
+    # B-29: o default agora depende do ambiente — fora de `local`, sem env
+    # explícita, o rate limit (120 req/60s por IP) vem LIGADO. O fio estava
+    # solto: o handler sempre teve a lógica (429), mas o processo real rodava
+    # com `rate_max=0`. O fail-closed do token (S-04) segue no criar.
+    ambiente = os.getenv("INGEST_ENV", "local")
+    rate = resolver_rate_limit(ambiente)
+
     servidor = criar_ingest_server(
         in_dir=args.in_dir,
         host=args.host,
         port=args.port,
         auth_token=os.getenv("INGEST_AUTH_TOKEN"),
         max_bytes=args.max_bytes,
+        ambiente=ambiente,
+        rate_limit=rate,
     )
+    if rate:
+        print(f"ingest: rate limit {rate[0]} req / {rate[1]:.0f}s por IP", flush=True)
     try:
         servidor.serve_forever()
     except KeyboardInterrupt:

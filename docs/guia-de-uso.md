@@ -316,7 +316,10 @@ json.dump(d, open(p,'w'))"
   `agent-ingest` (`charts/incident-pipeline/templates/ingest.yaml`), que roda
   `python -m redator.ingest` e atende `POST /ingest` e
   `POST /alerts/alertmanager` na porta **8081** (Bearer auth via
-  `ingest-auth-token`). Exemplo:
+  `ingest-auth-token`; fail-closed: sem token em ambiente não-local o pod não
+  fica Ready). **Rate limit por padrão**: fora de ambiente local, 120
+  requisições por 60 s por IP — o 121º na janela recebe `429`. Ajuste com
+  `INGEST_RATE_MAX`/`INGEST_RATE_WINDOW` (0 desliga, escolha explícita). Exemplo:
 
   ```bash
   # obtém o IP do Service e o token

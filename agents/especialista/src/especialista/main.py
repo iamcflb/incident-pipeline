@@ -238,8 +238,17 @@ class EspecialistaAgent:
 
         # B-15: timeout e tentativas SEMPRE explícitos. O default do SDK é 10min
         # com retry — uma chamada lenta segura a fila de incidentes.
+        #
+        # Fonte: config tipada (llm_timeout_segundos/llm_max_tentativas), que o
+        # watcher lê de LLM_TIMEOUT_SEGUNDOS/LLM_MAX_TENTATIVAS. Aceita também
+        # os nomes em inglês (LLM_TIMEOUT_SECONDS/LLM_MAX_RETRIES) que a outra
+        # linha de trabalho introduziu, para não quebrar deploy existente.
         limite = self.config.llm_timeout_segundos
         tentativas = self.config.llm_max_tentativas
+        if os.getenv("LLM_TIMEOUT_SECONDS"):
+            limite = float(os.environ["LLM_TIMEOUT_SECONDS"])
+        if os.getenv("LLM_MAX_RETRIES"):
+            tentativas = int(os.environ["LLM_MAX_RETRIES"])
 
         try:
             if not self.modelo_llm:
