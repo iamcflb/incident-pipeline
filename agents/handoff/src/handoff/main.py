@@ -40,6 +40,22 @@ from agent_shared.utils import (
 
 logger = setup_logging("INFO", "handoff")
 
+# Soma de title + description + fields + footer que o Discord aceita por embed.
+# Passar disso faz a API recusar a MENSAGEM INTEIRA (erro 50035), não só o
+# rodapé — por isso o prompt de execução é condicional, não obrigatório.
+# https://discordjs.guide/legacy/popular-topics/embeds
+LIMITE_TEXTO_EMBED = 6000
+
+
+def _soma_texto_embed(embed: dict[str, Any]) -> int:
+    """Conta os caracteres que entram no limite de 6000 do Discord."""
+    total = len(str(embed.get("title") or "")) + len(str(embed.get("description") or ""))
+    footer = embed.get("footer") or {}
+    total += len(str(footer.get("text") or ""))
+    for campo in embed.get("fields") or []:
+        total += len(str(campo.get("name") or "")) + len(str(campo.get("value") or ""))
+    return total
+
 
 class HandoffNaoEntregue(RuntimeError):
     """Nenhum canal entregou o incidente. Levantar deixa o watcher retentar."""
@@ -544,6 +560,42 @@ class HandoffAgent:
             embed["fields"].append(
                 {"name": "Origem da análise", "value": _cortar(payload.origem_analise, 200), "inline": True}
             )
+
+        # Orçamento de texto: o Discord recusa a MENSAGEM INTEIRA (50035) se a
+        # soma de title+description+fields+footer passar de 6000. O código
+        # anterior confiava no limite por campo (description 3800 + fields 1000
+        # cada) e isso NÃO fecha a conta: um alerta com análise completa chegou
+        # a 7369 chars e teria sido rejeitado por inteiro — perdendo o aviso.
+        # Medido em teste (`test_embed_nunca_passa_do_limite`).
+        #
+        # Aqui o excedente é descontado do texto de maior folga: a descrição.
+        from agent_shared.prompt import texto_embed_footer
+
+        rodape = texto_embed_footer(payload)
+
+        excedente = _soma_texto_embed(embed) + len(rodape) - LIMITE_TEXTO_EMBED
+        if excedente > 0:
+            descricao = embed.get("description") or ""
+            sobra = max(0, len(descricao) - excedente - 1)
+            embed["description"] = (
+                (descricao[:sobra].rstrip() + "\n\n…(truncado para caber no limite do Discord)")
+                if sobra > 0
+                else ""
+            )
+            # Se ainda não couber, corta campos do fim (ordem de importância:
+            # os últimos são os menos críticos para entender o incidente).
+            while _soma_texto_embed(embed) > LIMITE_TEXTO_EMBED and embed.get("fields"):
+                embed["fields"].pop()
+            if _soma_texto_embed(embed) + len(rodape) > LIMITE_TEXTO_EMBED:
+                rodape = ""
+                logger.warning(
+                    "prompt de execução omitido: embed cheio (%d chars, limite %d)",
+                    _soma_texto_embed(embed),
+                    LIMITE_TEXTO_EMBED,
+                )
+
+        if rodape:
+            embed["footer"] = {"text": rodape}
 
         mensagem: dict[str, Any] = {
             "embeds": [embed],
