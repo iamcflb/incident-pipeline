@@ -30,7 +30,13 @@ import pytest
 
 RAIZ = Path(__file__).resolve().parents[2]
 WORKFLOW = RAIZ / ".github" / "workflows" / "ci-cd.yaml"
-OVERLAYS = RAIZ / "k8s" / "overlays"
+# B-18: caminho único (Helm). O que era "overlay" agora é um arquivo de values.
+VALUES = RAIZ / "charts" / "incident-pipeline"
+POR_AMBIENTE = {
+    "dev": VALUES / "values-dev.yaml",
+    "hml": VALUES / "values.yaml",
+    "prod": VALUES / "values-prod.yaml",
+}
 AGENTES = ("redator", "triador", "especialista", "handoff")
 
 # branch/tag -> (job de deploy, environment, overlay, secret)
@@ -130,9 +136,7 @@ def test_cada_ambiente_tem_job_proprio_com_secret_e_overlay(workflow):
         )
         assert ref in bloco, f"{job}: deve disparar em {ref}"
         assert f"secrets.{secret}" in bloco, f"{job}: falta secrets.{secret}"
-        assert (OVERLAYS / overlay / "kustomization.yaml").exists(), (
-            f"overlay {overlay} não existe"
-        )
+        assert POR_AMBIENTE[overlay].exists(), f"values de {overlay} não existe"
 
 
 def test_prod_nao_promove_prerelease(workflow):
@@ -147,14 +151,35 @@ def test_prod_nao_promove_prerelease(workflow):
 
 
 @pytest.mark.parametrize("overlay", ["dev", "hml", "prod"])
-def test_overlay_mapeia_agent_ingest(overlay):
-    """O ingest usa a imagem do redator; sem entrada própria, fica na tag do base."""
-    texto = (OVERLAYS / overlay / "kustomization.yaml").read_text(encoding="utf-8")
-    assert "name: agent-ingest" in texto, f"overlay {overlay} não mapeia agent-ingest"
+def test_render_tem_ingest_em_todos_os_ambientes(overlay):
+    """O ingest usa a imagem do redator; precisa existir em TODOS os ambientes.
+
+    No kustomize isso era uma entrada `images:` por overlay — e o hml/prod não
+    mapeavam `agent-ingest`, então subia com a tag do base. No chart o
+    deployment é gerado a partir de `ingest.enabled`, o que é mais difícil de
+    esquecer. Este teste garante que o render de cada ambiente o inclui.
+    """
+    import shutil
+    import subprocess
+
+    helm = "helm" if shutil.which("helm") else "microk8s helm"
+    proc = subprocess.run(
+        f"{helm} template t {VALUES} -n agent-system -f {POR_AMBIENTE[overlay]}".split(),
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "name: agent-ingest" in proc.stdout, f"{overlay} não gera agent-ingest"
 
 
-@pytest.mark.parametrize("overlay", ["dev", "hml"])
-def test_tags_moveis_repuxam_imagem(overlay):
-    """Tag mutável + IfNotPresent = nó roda código em cache (já aconteceu)."""
-    texto = (OVERLAYS / overlay / "kustomization.yaml").read_text(encoding="utf-8")
-    assert "imagePullPolicy: Always" in texto
+@pytest.mark.parametrize("overlay", ["dev"])
+def test_tag_movel_repuxa_imagem(overlay):
+    """Tag mutável + IfNotPresent = nó roda código em cache (já aconteceu).
+
+    Só `dev` usa tag mutável (`dev`). hml usa `demo` e prod usa versão — nessas
+    o cache é desejado, e `Always` só adiciona latência de pull.
+    """
+    texto = POR_AMBIENTE[overlay].read_text(encoding="utf-8")
+    assert "pullPolicy: Always" in texto

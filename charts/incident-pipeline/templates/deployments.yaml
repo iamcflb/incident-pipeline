@@ -48,11 +48,21 @@ spec:
               value: "/data/out"
             - name: STATE_PATH
               value: "/data/.state"
+            - name: RETENTION_DAYS
+              value: {{ .Values.retentionDays | quote }}
+            - name: LOKI_URL
+              value: {{ .Values.lokiUrl | quote }}
             - name: HEALTH_PORT
               value: "8080"
             {{- if .Values.customConfig.redactionPatternsConfigMap }}
             - name: PADROES_CUSTOMIZADOS_PATH
               value: "/etc/incident-pipeline/redaction/patterns.txt"
+            {{- else if .Values.customConfig.redactionPatternsInline }}
+            # Alternativa ao ConfigMap: padrões como string multilinha. O
+            # kustomize usava esta forma; sem ela, quem migra perde os padrões
+            # em silêncio (o agente sobe com o set embutido).
+            - name: PADROES_CUSTOMIZADOS
+              value: {{ .Values.customConfig.redactionPatternsInline | quote }}
             {{- end }}
           ports:
             - name: http
@@ -146,6 +156,10 @@ spec:
               value: "/data/out"
             - name: STATE_PATH
               value: "/data/.state"
+            - name: RETENTION_DAYS
+              value: {{ .Values.retentionDays | quote }}
+            - name: LOKI_URL
+              value: {{ .Values.lokiUrl | quote }}
             - name: HEALTH_PORT
               value: "8080"
             - name: MODELO_CLASSIFICACAO
@@ -244,16 +258,43 @@ spec:
               value: "/data/out"
             - name: STATE_PATH
               value: "/data/.state"
+            - name: RETENTION_DAYS
+              value: {{ .Values.retentionDays | quote }}
+            - name: LOKI_URL
+              value: {{ .Values.lokiUrl | quote }}
             - name: HEALTH_PORT
               value: "8080"
             - name: USAR_LLM
               value: {{ .Values.agents.especialista.usarLlm | quote }}
+            # Modelo e endpoint: se `settingsConfigMap` estiver definido, vêm de
+            # lá (é o que `incident-pipeline-cli set-llm` grava em runtime, e é
+            # o mesmo contrato do kustomize). Senão, cai nos values.
+            {{- if .Values.settingsConfigMap }}
+            - name: MODELO_LLM
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ .Values.settingsConfigMap }}
+                  key: modelo-llm
+                  optional: true
+            - name: LLM_BASE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ .Values.settingsConfigMap }}
+                  key: llm-base-url
+                  optional: true
+            {{- else }}
             - name: MODELO_LLM
               value: {{ .Values.agents.especialista.modeloLlm | quote }}
             {{- if .Values.agents.especialista.llmBaseUrl }}
             - name: LLM_BASE_URL
               value: {{ .Values.agents.especialista.llmBaseUrl | quote }}
             {{- end }}
+            {{- end }}
+            # B-15: limite explícito. Default do SDK é 10min COM retry.
+            - name: LLM_TIMEOUT_SEGUNDOS
+              value: {{ .Values.agents.especialista.llmTimeoutSegundos | quote }}
+            - name: LLM_MAX_TENTATIVAS
+              value: {{ .Values.agents.especialista.llmMaxTentativas | quote }}
             {{- if .Values.customConfig.especialistaKbConfigMap }}
             - name: BASE_CONHECIMENTO_PATH
               value: "/etc/incident-pipeline/kb"
@@ -360,6 +401,10 @@ spec:
               value: "/data/out"
             - name: STATE_PATH
               value: "/data/.state"
+            - name: RETENTION_DAYS
+              value: {{ .Values.retentionDays | quote }}
+            - name: LOKI_URL
+              value: {{ .Values.lokiUrl | quote }}
             - name: HEALTH_PORT
               value: "8080"
             - name: CANAIS
@@ -368,10 +413,15 @@ spec:
               value: {{ .Values.agents.handoff.jiraProjectKey | quote }}
             - name: HTTP_IP_FAMILY
               value: {{ .Values.agents.handoff.httpIpFamily | quote }}
+            # Prazo de espera pela analise do especialista. Passado ele, entrega
+            # sem analise e marca AUSENTE no card (antes esperava para sempre).
+            - name: HANDOFF_ESPERA_ANALISE_SEGUNDOS
+              value: {{ .Values.agents.handoff.esperaAnaliseSegundos | quote }}
             {{- if $secret }}
             {{- range $env := list
               (dict "name" "GOOGLE_CHAT_WEBHOOK_URL" "key" "google-chat-webhook-url")
               (dict "name" "SLACK_WEBHOOK_URL" "key" "slack-webhook-url")
+              (dict "name" "DISCORD_WEBHOOK_URL" "key" "discord-webhook-url")
               (dict "name" "TEAMS_WEBHOOK_URL" "key" "teams-webhook-url")
               (dict "name" "JIRA_URL" "key" "jira-url")
               (dict "name" "JIRA_USER" "key" "jira-user")

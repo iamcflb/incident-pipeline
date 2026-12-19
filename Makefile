@@ -45,6 +45,8 @@ PYTHON ?= python3
 # passe KUBECTL explicitamente (e confira o contexto ANTES):
 #   KUBECTL="kubectl --context k3d-theseed-k8s" make deploy-dev
 KUBECTL ?= microk8s kubectl
+HELM ?= microk8s helm
+NAMESPACE ?= agent-system
 
 # Recusa aplicar se o contexto atual não for o esperado. Roda antes de qualquer
 # apply/delete; `make deploy-dev KUBECTL=...` continua funcionando com
@@ -250,28 +252,34 @@ clean-local:
 	$(COMPOSE) $(if $(COMPOSE_ENV),--env-file .env,) --profile demo --profile obs down -v
 	rm -rf data
 
-# ===================== Kubernetes =====================
+# ===================== Kubernetes (Helm é o ÚNICO caminho) =====================
+# B-18: kustomize foi removido. Dois caminhos divergiam em silêncio — medido em
+# 2026-12-19: 11 vars existiam só no kustomize (incluindo LLM_* e
+# DISCORD_WEBHOOK_URL) e 8 só no Helm (SMTP_*, TEAMS_*). O chart é a fonte
+# única; `tests/integration/test_paridade_deploy.py` impede a divergência de
+# voltar.
+RELEASE ?= incident-pipeline
+CHART ?= charts/incident-pipeline
+# Values por ambiente. `dev` é o deste cluster.
+HELM_VALUES ?= charts/incident-pipeline/values-dev.yaml
+
 deploy-dev: checar-contexto
-	$(KUBECTL) apply -k k8s/overlays/dev
+	$(HELM) -n $(NAMESPACE) upgrade --install $(RELEASE) $(CHART) -f $(HELM_VALUES)
 
 deploy-prod: checar-contexto
-	$(KUBECTL) apply -k k8s/overlays/prod
-
-# Padrão genérico: era ele que usava o `kubectl` do PATH sem checar contexto.
-deploy-%: checar-contexto
-	$(KUBECTL) apply -k k8s/overlays/$*
+	$(HELM) -n $(NAMESPACE) upgrade --install $(RELEASE) $(CHART) -f charts/incident-pipeline/values-prod.yaml
 
 diff-dev: checar-contexto
-	$(KUBECTL) diff -k k8s/overlays/dev
+	$(HELM) -n $(NAMESPACE) diff upgrade $(RELEASE) $(CHART) -f $(HELM_VALUES)
 
 diff-prod: checar-contexto
-	$(KUBECTL) diff -k k8s/overlays/prod
+	$(HELM) -n $(NAMESPACE) diff upgrade $(RELEASE) $(CHART) -f charts/incident-pipeline/values-prod.yaml
 
 undeploy-dev: checar-contexto
-	$(KUBECTL) delete -k k8s/overlays/dev --ignore-not-found=true
+	$(HELM) -n $(NAMESPACE) uninstall $(RELEASE) --ignore-not-found
 
 undeploy-prod: checar-contexto
-	$(KUBECTL) delete -k k8s/overlays/prod --ignore-not-found=true
+	$(HELM) -n $(NAMESPACE) uninstall $(RELEASE) --ignore-not-found
 
 # ===================== Local Development =====================
 run-redator:

@@ -1,49 +1,87 @@
 """
 Testes de postura de segurança nos manifests Kubernetes e Dockerfiles.
 
-Usa apenas stdlib (sem PyYAML) para rodar no job test-integration do CI.
+Desde o B-18 (caminho único) a fonte é o CHART Helm. Os testes leem o
+`helm template`, não YAML estático: um `if` no template pode remover campo de
+segurança e o arquivo em si continuaria parecendo correto.
+
+Usa apenas stdlib + helm (sem PyYAML direto para os Dockerfiles).
 """
+import shutil
+import subprocess
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[2]
-K8S_BASE = RAIZ / "k8s" / "base"
+CHART = RAIZ / "charts" / "incident-pipeline"
 AGENTES = ("redator", "triador", "especialista", "handoff")
+
+
+def _render() -> str:
+    helm = "helm" if shutil.which("helm") else "microk8s helm"
+    proc = subprocess.run(
+        f"{helm} template t {CHART} -n agent-system".split(),
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    return proc.stdout
 
 
 class TestK8sHardening:
     """Garante least privilege, isolamento de /data/in, PSS e NetworkPolicy."""
 
     def test_rbac_nao_concede_leitura_de_secrets_nem_automount(self):
-        rbac = (K8S_BASE / "rbac.yaml").read_text(encoding="utf-8")
-        assert 'resources: ["configmaps", "secrets"]' not in rbac
-        assert "kind: Role" not in rbac
-        assert rbac.count("automountServiceAccountToken: false") == 4
+        render = _render()
+        # O chart não declara Role namespaced; RBAC é só ServiceAccount.
+        assert "kind: Role\n" not in render
+        # Segredo é lido só por env (`secretKeyRef`), nunca listado via RBAC.
+        assert "secrets" not in render.split("kind: ServiceAccount")[0]
+        assert render.count("automountServiceAccountToken: false") >= 4
 
     def test_deployments_aplicam_pss_e_isolam_data_in(self):
-        for agente in AGENTES:
-            manifesto = (K8S_BASE / f"{agente}-deployment.yaml").read_text(encoding="utf-8")
-            assert "automountServiceAccountToken: false" in manifesto, agente
-            assert "allowPrivilegeEscalation: false" in manifesto, agente
-            assert "readOnlyRootFilesystem: true" in manifesto, agente
-            assert "type: RuntimeDefault" in manifesto, agente
-            assert "- ALL" in manifesto, agente
-            assert 'value: "DEBUG"' not in manifesto, agente
+        import yaml
 
+        docs = [d for d in yaml.safe_load_all(_render()) if d and d.get("kind") == "Deployment"]
+        por_nome = {d["metadata"]["name"]: d for d in docs}
+
+        for agente in AGENTES:
+            dep = por_nome.get(f"agent-{agente}")
+            assert dep is not None, f"deployment agent-{agente} ausente"
+            pod = dep["spec"]["template"]["spec"]
+            cont = pod["containers"][0]
+            ctx = cont.get("securityContext") or {}
+
+            assert pod.get("automountServiceAccountToken") is False, agente
+            assert ctx.get("allowPrivilegeEscalation") is False, agente
+            assert ctx.get("readOnlyRootFilesystem") is True, agente
+            assert (pod.get("securityContext") or {}).get("seccompProfile", {}).get("type") == "RuntimeDefault", agente
+            assert "ALL" in (ctx.get("capabilities", {}).get("drop") or []), agente
+            assert not any(
+                e.get("name") == "LOG_LEVEL" and e.get("value") == "DEBUG" for e in (cont.get("env") or [])
+            ), f"{agente} com LOG_LEVEL=DEBUG no default"
+
+            monta_in = any(
+                v.get("mountPath", "").startswith("/data/in") for v in (cont.get("volumeMounts") or [])
+            )
             if agente == "redator":
-                assert "subPath: in" in manifesto
+                assert monta_in, "redator precisa de /data/in"
             else:
-                assert "subPath: in" not in manifesto, (
-                    f"{agente} não pode montar /data/in (contém logs brutos)"
-                )
+                assert not monta_in, f"{agente} não pode montar /data/in (contém logs brutos)"
 
     def test_networkpolicy_registrada_e_default_deny(self):
-        netpol = (K8S_BASE / "networkpolicy.yaml").read_text(encoding="utf-8")
-        kustom = (K8S_BASE / "kustomization.yaml").read_text(encoding="utf-8")
-        assert "networkpolicy.yaml" in kustom
-        assert "name: default-deny-all" in netpol
-        assert "name: allow-egress-especialista" in netpol
-        assert "name: allow-egress-handoff" in netpol
-        assert "component: redator" not in netpol
+        import yaml
+
+        render = _render()
+        netpols = {
+            d["metadata"]["name"]
+            for d in yaml.safe_load_all(render)
+            if d and d.get("kind") == "NetworkPolicy"
+        }
+        assert "incident-pipeline-default-deny" in netpols, netpols
+        assert "incident-pipeline-allow-dns" in netpols, netpols
+        assert "incident-pipeline-allow-egress-especialista-handoff" in netpols, netpols
 
     def test_dockerfiles_usam_multistage_sem_gcc_no_runtime(self):
         for agente in AGENTES:

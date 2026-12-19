@@ -18,6 +18,18 @@ existingSecret: "agent-secrets"
 
 logLevel: "INFO"
 
+# ConfigMap de configuração de RUNTIME (nome fixo, fora do chart), escrito por
+# `incident-pipeline-cli set-llm`. Quando definido, modelo e endpoint do LLM vêm
+# de lá em vez dos values — é o mesmo contrato do kustomize, e permite trocar de
+# modelo sem `helm upgrade`.
+settingsConfigMap: ""
+
+# Retenção dos artefatos no PVC. 0 = nunca poda (default seguro).
+retentionDays: "0"
+
+# Endpoint do Loki, se o cluster tiver um. Vazio = não envia log para o Loki.
+lokiUrl: ""
+
 storage:
   existingClaim: ""
   storageClassName: ""
@@ -47,6 +59,8 @@ security:
 customConfig:
   # ConfigMap com chave `patterns.txt` (um regex por linha) montado no Redator.
   redactionPatternsConfigMap: ""
+  # Alternativa inline ao ConfigMap acima (string multilinha, um regex por linha).
+  redactionPatternsInline: ""
   # ConfigMap com chave `keywords.json` montado no Triador.
   triadorKeywordsConfigMap: ""
   # ConfigMap com arquivos `*.json` de runbooks/causas montado no Especialista.
@@ -83,6 +97,10 @@ agents:
     modeloLlm: ""
     # Para LLM local/corporativo OpenAI-compatible (Ollama, vLLM, LiteLLM):
     llmBaseUrl: ""
+    # B-15: o default do SDK é 10min COM retry, e isso segura a fila de
+    # incidentes. 60s + 1 tentativa cai no fallback estatico em vez de travar.
+    llmTimeoutSegundos: "60"
+    llmMaxTentativas: "1"
     resources:
       requests:
         cpu: 100m
@@ -93,10 +111,13 @@ agents:
 
   handoff:
     replicas: 1
-    canais: "google_chat"
+    canais: "discord"
     jiraProjectKey: "INC"
     # "auto" | "4" | "6" (use "4" em redes com DNS AAAA sem rota IPv6)
     httpIpFamily: "auto"
+    # Prazo de espera pela analise do especialista. Passado ele, entrega sem
+    # analise e marca AUSENTE no card.
+    esperaAnaliseSegundos: "600"
     resources:
       requests:
         cpu: 50m

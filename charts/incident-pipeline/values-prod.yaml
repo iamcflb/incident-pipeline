@@ -1,0 +1,30 @@
+# Values de produção — o que muda em relação ao default.
+#
+# NÃO preencha `settingsConfigMap` aqui se preferir fixar modelo/endpoint neste
+# arquivo: com o ConfigMap, `incident-pipeline-cli set-llm` troca o modelo em
+# runtime sem `helm upgrade` (é o comportamento de dev). Sem ele, modelo e URL
+# vêm dos values abaixo e mudam por release.
+image:
+  tag: "1.0.0-beta.1"
+  pullPolicy: IfNotPresent
+
+logLevel: "INFO"
+
+agents:
+  redator:
+    replicas: 2
+  triador:
+    replicas: 2
+  especialista:
+    replicas: 2
+    usarLlm: true
+  handoff:
+    replicas: 2
+    canais: "discord"
+
+storage:
+  size: 10Gi
+
+metrics:
+  serviceMonitor:
+    enabled: true

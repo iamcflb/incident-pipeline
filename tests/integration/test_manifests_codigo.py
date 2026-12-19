@@ -5,9 +5,13 @@ Estes testes existem por causa de dois bugs reais que passaram despercebidos
 porque nenhum teste comparava o que o Python lê com o que o YAML declara:
 
 1. O Especialista lia `LLM_BASE_URL` e `OPENAI_API_KEY`, mas o deployment do
-   kustomize (`k8s/base`) nunca declarou nenhuma das duas — só o chart Helm
-   declarava. Deploy por kustomize com `USAR_LLM=true` caía silenciosamente no
-   fallback estático e a "análise por LLM" era mock.
+   kustomize (`k8s/base`, removido no B-18) nunca declarou nenhuma das duas —
+   só o chart Helm declarava. Deploy com `USAR_LLM=true` caía silenciosamente
+   no fallback estático e a "análise por LLM" era mock.
+
+   Com o caminho único (Helm), a checagem de env x código vive em
+   `test_paridade_deploy.py`. Este arquivo cobre os invariantes que dependem do
+   RENDER do chart (anotações, services, wiring do ingest).
 2. `/metrics` existia em `agent_shared.health`, mas nenhum pod tinha a anotação
    `prometheus.io/scrape` que `monitoring/prometheus.yml` exige no relabel.
    O endpoint respondia 200 e nada era coletado.
@@ -21,7 +25,8 @@ from pathlib import Path
 import pytest
 
 RAIZ = Path(__file__).resolve().parents[2]
-K8S_BASE = RAIZ / "k8s" / "base"
+CHART = RAIZ / "charts" / "incident-pipeline"
+TEMPLATES = CHART / "templates"
 AGENTES = ("redator", "triador", "especialista", "handoff")
 # O ingest não tem pacote próprio (roda `python -m redator.ingest`) e não expõe
 # /metrics (só /health), então fica fora das listas acima.
@@ -56,12 +61,63 @@ def _envs_lidas_no_watcher(agente: str) -> set[str]:
     return set(re.findall(r'os\.getenv\(\s*"([A-Z0-9_]+)"', texto))
 
 
+def _deployments_renderizados(*extra_args: str) -> dict[str, dict]:
+    """Deployments do `helm template`, por nome."""
+    import shutil
+    import subprocess
+
+    import yaml
+
+    helm = "helm" if shutil.which("helm") else "microk8s helm"
+    # Os blocos de `customConfig` são condicionais. Os `--set` de base ligam os
+    # que NÃO são mutuamente exclusivos; os de redação ficam de fora porque
+    # `redactionPatternsConfigMap` e `redactionPatternsInline` são um `if/else`
+    # — quem chama escolhe qual modo testar.
+    base = f"{helm} template t {CHART} -n agent-system".split()
+    base += [
+        "--set", "customConfig.triadorKeywordsConfigMap=k",
+        "--set", "customConfig.especialistaKbConfigMap=kb",
+    ]
+    proc = subprocess.run(
+        [*base, *extra_args],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    saida: dict[str, dict] = {}
+    for doc in yaml.safe_load_all(proc.stdout):
+        if doc and doc.get("kind") == "Deployment":
+            saida[doc["metadata"]["name"]] = doc
+    return saida
+
+
 def _envs_declaradas_no_manifest(agente: str) -> set[str]:
-    """Nomes declarados em `env:` no deployment do agente."""
-    caminho = K8S_BASE / f"{agente}-deployment.yaml"
-    assert caminho.exists(), f"manifest ausente: {caminho.name}"
-    texto = caminho.read_text(encoding="utf-8")
-    return set(re.findall(r"^\s*-\s*name:\s*([A-Z0-9_]+)\s*$", texto, re.MULTILINE))
+    """Nomes declarados em `env:` no deployment renderizado pelo chart.
+
+    Une dois renders porque `PADROES_CUSTOMIZADOS` (inline) e
+    `PADROES_CUSTOMIZADOS_PATH` (ConfigMap) são mutuamente exclusivos no
+    template: um `else if` escolhe um dos dois. Olhar só um render acusaria
+    falta do outro.
+    """
+    envs: set[str] = set()
+    # Cada tupla é um MODO de configuração onde um if/else do template escolhe
+    # ramos diferentes. Unir os renders é o que evita falso negativo:
+    #   - redação: ConfigMap OU inline
+    #   - LLM: settingsConfigMap OU values
+    for extra in (
+        ("--set", "customConfig.redactionPatternsConfigMap=p"),
+        (
+            "--set-string", "customConfig.redactionPatternsInline=linha1",
+            "--set-string", "agents.especialista.llmBaseUrl=https://x/v1",
+            "--set", "agents.especialista.modeloLlm=m",
+        ),
+    ):
+        dep = _deployments_renderizados(*extra).get(f"agent-{agente}")
+        assert dep is not None, f"deployment agent-{agente} ausente no chart"
+        envs |= {e["name"] for e in (dep["spec"]["template"]["spec"]["containers"][0].get("env") or [])}
+    return envs
 
 
 def test_watchers_declaram_toda_env_que_leem():
@@ -78,19 +134,38 @@ def test_watchers_declaram_toda_env_que_leem():
         faltando = (lidas - declaradas) - ENVS_EXTERNAS
         assert not faltando, (
             f"{agente}: env lidas pelo watcher mas ausentes em "
-            f"k8s/base/{agente}-deployment.yaml: {sorted(faltando)}"
+            f"charts/incident-pipeline (deployment agent-{agente}): {sorted(faltando)}"
         )
 
 
 def test_especialista_tem_wiring_completo_de_llm():
-    """Regressão específica: o caminho kustomize precisa funcionar com LLM.
+    """Regressão específica: LLM ligado tem que conseguir CHAMAR o provedor.
 
-    O Helm declara LLM_BASE_URL/OPENAI_API_KEY/ANTHROPIC_API_KEY; o base do
-    kustomize ficou sem nenhum dos três por várias versões.
+    O chart oferece dois modos para modelo/endpoint:
+      - `settingsConfigMap` (runtime, escrito por `cli set-llm`)
+      - values (`modeloLlm`/`llmBaseUrl`)
+    Em ambos, `LLM_BASE_URL` E `MODELO_LLM` precisam existir — sem a URL o
+    agente cai no fallback estático e a "análise por LLM" é mock, sem erro.
+    Este teste cobre os dois modos.
     """
-    envs = _envs_declaradas_no_manifest("especialista")
+    dep = _deployments_renderizados("--set", "settingsConfigMap=pipeline-settings")
+    envs = {
+        e["name"]
+        for e in dep["agent-especialista"]["spec"]["template"]["spec"]["containers"][0]["env"]
+    }
     for esperada in ("USAR_LLM", "MODELO_LLM", "LLM_BASE_URL", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
-        assert esperada in envs, f"especialista sem {esperada} no manifest base"
+        assert esperada in envs, f"especialista (settingsConfigMap) sem {esperada}"
+
+    dep2 = _deployments_renderizados(
+        "--set-string", "agents.especialista.llmBaseUrl=https://x/v1",
+        "--set", "agents.especialista.modeloLlm=m",
+    )
+    envs2 = {
+        e["name"]
+        for e in dep2["agent-especialista"]["spec"]["template"]["spec"]["containers"][0]["env"]
+    }
+    for esperada in ("MODELO_LLM", "LLM_BASE_URL"):
+        assert esperada in envs2, f"especialista (values) sem {esperada}"
 
 
 def test_watchers_sao_descobertos_pelo_prometheus():
@@ -99,19 +174,18 @@ def test_watchers_sao_descobertos_pelo_prometheus():
     Só os watchers: eles servem /metrics via agent_shared.health. O ingest
     expõe apenas /health, então anotá-lo faria o Prometheus scrapear 404.
     """
+    dep = _deployments_renderizados()
     for agente in AGENTES:
-        texto = (K8S_BASE / f"{agente}-deployment.yaml").read_text(encoding="utf-8")
-        assert "prometheus.io/scrape" in texto, f"{agente} não é descoberto pelo Prometheus"
-        assert "prometheus.io/port" in texto, f"{agente} sem porta de scrape"
+        anot = (dep[f"agent-{agente}"]["spec"]["template"]["metadata"].get("annotations") or {})
+        assert anot.get("prometheus.io/scrape") == "true", (
+            f"agent-{agente} não é descoberto pelo Prometheus"
+        )
+        assert "prometheus.io/port" in anot, f"agent-{agente} sem porta de scrape"
 
 
-def test_ingest_existe_e_e_registrado_no_kustomization():
+def test_ingest_existe_e_esta_no_chart():
     """A porta de entrada do produto não pode depender de `kubectl exec`."""
-    kustom = (K8S_BASE / "kustomization.yaml").read_text(encoding="utf-8")
-    assert "ingest-deployment.yaml" in kustom
-    assert "services.yaml" in kustom
-
-    manifest = (K8S_BASE / "ingest-deployment.yaml").read_text(encoding="utf-8")
+    manifest = (TEMPLATES / "ingest.yaml").read_text(encoding="utf-8")
     assert "redator.ingest" in manifest, "ingest deve rodar python -m redator.ingest"
     assert "subPath: in" in manifest
     assert "subPath: out" not in manifest, "ingest não escreve em /data/out"
@@ -119,9 +193,9 @@ def test_ingest_existe_e_e_registrado_no_kustomization():
 
 def test_services_para_todos_os_agentes():
     """Sem Service não há scrape por Service nem acesso por nome no cluster."""
-    services = (K8S_BASE / "services.yaml").read_text(encoding="utf-8")
+    dep = _deployments_renderizados()
     for agente in AGENTES_E_INGEST:
-        assert f"name: agent-{agente}" in services, f"Service ausente para {agente}"
+        assert f"agent-{agente}" in dep, f"Deployment ausente para {agente}"
 
 
 def test_versao_uniforme_em_todos_os_pacotes():

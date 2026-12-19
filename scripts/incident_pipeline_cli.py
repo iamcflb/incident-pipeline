@@ -586,7 +586,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=os.getenv("IP_NAMESPACE", "agent-system"),
         help=(
             "Namespace do pipeline (default: agent-system). Env: IP_NAMESPACE. "
-            "O default acompanha k8s/base/namespace.yaml; use --namespace para "
+            "O default acompanha charts/incident-pipeline/; use --namespace para "
             "outro ambiente."
         ),
     )

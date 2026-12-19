@@ -229,9 +229,8 @@ kubectl -n agent-system get deploy agent-handoff \
   -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="GOOGLE_CHAT_WEBHOOK_URL")].valueFrom.secretKeyRef.name}'
 ```
 
-> **Cuidado:** `kubectl apply -k k8s/overlays/dev` regenera o secret com valor
-> vazio e apaga o webhook. Depois de cada `apply`, reaplique a URL (ou use um
-> Secret externo ao kustomize).
+> **Cuidado (histórico):** o caminho kustomize foi removido no B-18. O Secret
+> agora entra por `existingSecret` e nunca é recriado por deploy.
 
 ### Outros canais
 
@@ -314,7 +313,7 @@ json.dump(d, open(p,'w'))"
   `USAR_LLM=true` apontando para OpenAI, Anthropic ou um endpoint local
   OpenAI-compatible via `LLM_BASE_URL` (Ollama/vLLM/LiteLLM).
 - **Ingest HTTP / Alertmanager:** a porta de entrada do cluster é o
-  `agent-ingest` (`k8s/base/ingest-deployment.yaml`), que roda
+  `agent-ingest` (`charts/incident-pipeline/templates/ingest.yaml`), que roda
   `python -m redator.ingest` e atende `POST /ingest` e
   `POST /alerts/alertmanager` na porta **8081** (Bearer auth via
   `ingest-auth-token`). Exemplo:

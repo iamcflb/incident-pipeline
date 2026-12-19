@@ -251,11 +251,38 @@ escondia o problema. Corrigido criando o Secret canônico; o órfão foi removid
 
 ### P0 — sem isso, não é 1.0
 
-- **B-18 · Um único caminho de deploy.** Helm e kustomize divergem (foi assim
-  que o wiring de LLM ficou ausente só no kustomize por várias versões). Opções:
-  (a) chart Helm como único caminho e kustomize vira só exemplo; (b) `helm
-  template` versionado no repo e o kustomize consome o resultado. Requisito:
-  teste de paridade de env/recursos entre os dois caminhos.
+- **B-18 · Um único caminho de deploy — RESOLVIDO em 2026-12-19.** Helm é o
+  caminho único; `k8s/` (kustomize) foi removido.
+
+  **Divergência medida antes de remover:** 11 vars só no kustomize
+  (`LLM_BASE_URL`, `LLM_TIMEOUT_SEGUNDOS`, `LLM_MAX_TENTATIVAS`,
+  `DISCORD_WEBHOOK_URL`, `RETENTION_DAYS`, `LOKI_URL`, `PADROES_CUSTOMIZADOS`,
+  `PADROES_CUSTOMIZADOS_PATH`, `PALAVRAS_CHAVE_PATH`,
+  `BASE_CONHECIMENTO_PATH`, `HANDOFF_ESPERA_ANALISE_SEGUNDOS`) e 8 só no Helm
+  (`SMTP_*`, `EMAIL_*`, `TEAMS_WEBHOOK_URL`, `HTTP_IP_FAMILY`).
+
+  **Armadilhas da migração, todas encontradas na prática:**
+  - Recursos existentes tinham `managed-by: kustomize`; o Helm recusa adotar
+    sem as labels `app.kubernetes.io/managed-by=Helm` e as anotações
+    `meta.helm.sh/release-*`. Adoção feita recurso a recurso.
+  - O merge falhou com `valueFrom may not be specified when value is not
+    empty`: o env antigo tinha `value`, o novo tem `valueFrom`. Limpar o array
+    `env` antes do upgrade resolveu.
+  - `agent-ingest` usa a imagem do redator — o Helm reproduz isso via
+    `ingest.enabled`, sem entrada `images:` separada.
+
+  **Prevenção:** `tests/integration/test_paridade_deploy.py` falha se `k8s/`
+  reaparecer, se o chart criar um `Secret` (o B-21 do kustomize) ou se alguma
+  env lida pelo watcher ficar fora do chart.
+
+  **Ambientes:** `charts/incident-pipeline/values-dev.yaml` (este cluster) e
+  `values-prod.yaml`. `make deploy-dev` usa Helm.
+
+  **Por que Helm e não kustomize** (a pergunta do operador): kustomize não é
+  amador — é CNCF e embutido no kubectl. A diferença é o objetivo: kustomize
+  aplica os MESMOS manifests com deltas; Helm **empacota** um produto
+  instalável por terceiro, versionável e com values documentados. Era o
+  requisito de "rodar em qualquer k8s".
 - **B-14 · Política de dados para LLM externo.** Bloqueia uso com alertas reais
   de produção: definir o que pode sair da rede, qual provedor é aceito e como
   auditar a origem da análise.

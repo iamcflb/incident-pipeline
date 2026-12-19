@@ -1,0 +1,18 @@
+# Values do ambiente `dev` deste cluster (zoio/microk8s).
+# É o equivalente do que o overlay `k8s/overlays/dev` fazia — e agora o ÚNICO
+# caminho de deploy (B-18).
+image:
+  registry: localhost:32000
+  tag: dev
+  # Tag mutável em dev: Always força buscar a imagem nova.
+  pullPolicy: Always
+logLevel: "DEBUG"
+settingsConfigMap: pipeline-settings
+retentionDays: "0"
+lokiUrl: "http://loki.monitoring:3100"
+
+agents:
+  especialista:
+    usarLlm: true
+  handoff:
+    canais: "discord"
