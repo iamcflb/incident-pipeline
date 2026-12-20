@@ -450,10 +450,10 @@ jobs:
   # valor dinâmico no GitHub Actions: com matriz, as três pernas convergiam
   # para o mesmo environment e os secrets de cada ambiente não eram lidos.
   #
-  #   job        branch/tag      overlay   imagem      secret
-  #   dev        branch dev      dev       dev-<sha7>  KUBECONFIG_DEV
-  #   hml        branch main     hml       demo        KUBECONFIG_HML
-  #   prod       tag estável     prod      <versão>    KUBECONFIG_PROD
+  #   job        branch/tag      values (Helm)         imagem      secret
+  #   dev        branch dev      values-dev.yaml       dev-<sha7>  KUBECONFIG_DEV
+  #   hml        branch main     values.yaml           demo        KUBECONFIG_HML
+  #   prod       tag estável     values-prod.yaml      <versão>    KUBECONFIG_PROD
   #
   # Sem o kubeconfig o job fica `skipped` com aviso — nunca falha o pipeline
   # por infra ausente, e nunca finge que implantou.
@@ -476,6 +476,7 @@ jobs:
           else
             echo "::warning::KUBECONFIG_DEV não configurado — deploy development pulado (imagens publicadas)"
           fi
+      - uses: azure/setup-helm@bf6a7d304bc2fdb57e0331155b7ebf2c504acf0a # v4
       - name: Deploy
         if: steps.kube.outputs.disponivel == 'true'
         env:
@@ -483,13 +484,13 @@ jobs:
         run: |
           echo "$KUBECONFIG_DEV" > "$RUNNER_TEMP/kc"
           export KUBECONFIG="$RUNNER_TEMP/kc"
-          cd k8s/overlays/dev
+          # B-18: kustomize removido; o chart Helm é o único caminho.
           # dev-<sha7>: mesma tag publicada pelo metadata-action.
           tag="dev-$(echo "$GITHUB_SHA" | cut -c1-7)"
-          for a in redator triador especialista handoff; do
-            kustomize edit set image "agent-$a"="${REGISTRY}/${GITHUB_REPOSITORY}/agent-$a:${tag}"
-          done
-          kustomize build | kubectl apply -f -
+          helm upgrade --install incident-pipeline charts/incident-pipeline \
+            -n agent-system -f charts/incident-pipeline/values-dev.yaml \
+            --set "image.registry=${REGISTRY}/${GITHUB_REPOSITORY}" \
+            --set "image.tag=${tag}"
           for d in redator triador especialista handoff ingest; do
             kubectl rollout status "deployment/agent-$d" -n agent-system --timeout=300s
           done
@@ -512,6 +513,7 @@ jobs:
           else
             echo "::warning::KUBECONFIG_HML não configurado — deploy hml pulado (imagens publicadas)"
           fi
+      - uses: azure/setup-helm@bf6a7d304bc2fdb57e0331155b7ebf2c504acf0a # v4
       - name: Deploy
         if: steps.kube.outputs.disponivel == 'true'
         env:
@@ -519,11 +521,11 @@ jobs:
         run: |
           echo "$KUBECONFIG_HML" > "$RUNNER_TEMP/kc"
           export KUBECONFIG="$RUNNER_TEMP/kc"
-          cd k8s/overlays/hml
-          for a in redator triador especialista handoff; do
-            kustomize edit set image "agent-$a"="${REGISTRY}/${GITHUB_REPOSITORY}/agent-$a:demo"
-          done
-          kustomize build | kubectl apply -f -
+          # B-18: kustomize removido; o chart Helm é o único caminho.
+          helm upgrade --install incident-pipeline charts/incident-pipeline \
+            -n agent-system -f charts/incident-pipeline/values.yaml \
+            --set "image.registry=${REGISTRY}/${GITHUB_REPOSITORY}" \
+            --set image.tag=demo
           for d in redator triador especialista handoff ingest; do
             kubectl rollout status "deployment/agent-$d" -n agent-system --timeout=300s
           done
@@ -550,6 +552,7 @@ jobs:
           else
             echo "::warning::KUBECONFIG_PROD não configurado — deploy production pulado (imagens publicadas)"
           fi
+      - uses: azure/setup-helm@bf6a7d304bc2fdb57e0331155b7ebf2c504acf0a # v4
       - name: Deploy
         if: steps.kube.outputs.disponivel == 'true'
         env:
@@ -557,13 +560,13 @@ jobs:
         run: |
           echo "$KUBECONFIG_PROD" > "$RUNNER_TEMP/kc"
           export KUBECONFIG="$RUNNER_TEMP/kc"
-          cd k8s/overlays/prod
+          # B-18: kustomize removido; o chart Helm é o único caminho.
           # Forma canônica do semver (1.0.0), sem o `v`.
           tag="${GITHUB_REF_NAME#v}"
-          for a in redator triador especialista handoff; do
-            kustomize edit set image "agent-$a"="${REGISTRY}/${GITHUB_REPOSITORY}/agent-$a:${tag}"
-          done
-          kustomize build | kubectl apply -f -
+          helm upgrade --install incident-pipeline charts/incident-pipeline \
+            -n agent-system -f charts/incident-pipeline/values-prod.yaml \
+            --set "image.registry=${REGISTRY}/${GITHUB_REPOSITORY}" \
+            --set "image.tag=${tag}"
           for d in redator triador especialista handoff ingest; do
             kubectl rollout status "deployment/agent-$d" -n agent-system --timeout=300s
           done
