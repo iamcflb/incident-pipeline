@@ -12,6 +12,10 @@ centralizada), **B-20** (`doctor` no cluster) e os de segurança do plano
 Escopo declarado da versão: [CHANGELOG.md](../CHANGELOG.md) e
 [docs/release-v1.0.0.md](release-v1.0.0.md).
 
+**Depois da 1.0.1:** a ordem dos próximos ciclos (S segurança → C contexto →
+D dívida técnica) está em [docs/ciclos.md](ciclos.md). Este arquivo guarda os
+itens; o `ciclos.md` guarda a ordem e o critério de pronto.
+
 ## Corrigido depois da auditoria (2026-12-10)
 
 Estes vieram da auditoria de corretude e estão resolvidos, cada um com teste de

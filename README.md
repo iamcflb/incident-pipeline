@@ -338,6 +338,7 @@ Detalhes e values em [`charts/incident-pipeline/`](charts/incident-pipeline/READ
 - [incident-pipeline-cli](docs/operacao/incident-pipeline-cli.md): configura LLM e webhooks no Secret, com teste antes de gravar, e valida as fontes (`doctor`, `check-sources`).
 - [Teste ponta a ponta no microk8s local](docs/operacao/teste-e2e-microk8s-local.md): topologia, passos com alertas reais, verificação e tabela de problemas conhecidos.
 - [Backlog](docs/backlog.md): pendências abertas e entregas por ciclo.
+- [Ciclos](docs/ciclos.md): a ordem dos próximos ciclos (segurança → contexto → dívida técnica), com critério de pronto.
 
 ## ⚙️ Configuração
 
