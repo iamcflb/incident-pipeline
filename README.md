@@ -194,11 +194,10 @@ kubectl -n agent-system patch serviceaccount default \
   -p '{"imagePullSecrets":[{"name":"ghcr-creds"}]}'
 
 # B) build local e publique no registry interno
-#    O overlay dev usa localhost:5000 (container registry) — é o caminho
-#    documentado em ops/COMO-RETOMAR.md. O addon `microk8s enable registry`
-#    sobe em localhost:32000; se preferir esse, troque REGISTRY e o overlay.
-make docker-build REGISTRY=localhost:5000 TAG=dev
-make docker-push   REGISTRY=localhost:5000 TAG=dev
+#    O registro em uso é o addon `registry` do microk8s, em localhost:32000
+#    (NodePort). O 5000 é o default histórico e NÃO existe neste cluster.
+make docker-build REGISTRY=localhost:32000 TAG=dev
+make docker-push   REGISTRY=localhost:32000 TAG=dev
 kubectl -n agent-system rollout restart deploy
 ```
 

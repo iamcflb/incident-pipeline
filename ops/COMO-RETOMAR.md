@@ -27,14 +27,7 @@ python3 ~/.ori/global/features/memoria-sessao/memoria_sessao.py usar incident-pi
 ## 1. Religar os serviços
 
 ```bash
-# ATENÇÃO: o Docker está `disabled` e NÃO sobe no boot. Sem ele o registry
-# localhost:5000 não existe e os 4 pods ficam em ImagePullBackOff (observado
-# no reboot de 11→14/dez). Suba o Docker primeiro:
-sudo systemctl start docker
-
-# microk8s é snap e sobe sozinho — mas cai se o Docker estava fora, então
-# garanta que está de pé:
-sudo microk8s start
+# microk8s é snap e sobe sozinho:
 microk8s status --wait-ready
 
 microk8s kubectl get nodes
@@ -46,45 +39,46 @@ Esperado: nó `zoio` Ready e 5 pods `1/1 Running`
 `agent-ingest`). Se `agent-ingest` não existir, o cluster está com o
 manifest antigo: `make deploy-dev` (§1.1).
 
+Se o `:80` do host não responder (`curl -o /dev/null -w '%{http_code}'
+http://127.0.0.1:80/` → `000`), leia
+`~/workz/iamcflb/infra/docs/memoria/MEM-0020` (portmap órfão) — **não** suba o
+Docker achando que resolve; é o oposto.
+
 ### Se algum pod ficar em `ErrImagePull` / `ImagePullBackOff`
 
-**Causa real observada no reboot de 11→14/dez:** o serviço `docker` está
-`disabled` (não sobe no boot), então o registry `localhost:5000` não existe e
-todos os pods ficam em `ImagePullBackOff`. Sequência completa de recuperação:
+**Causa real (reboot de 11→14/dez, já corrigida):** o Docker estava `disabled`,
+o registry era `localhost:5000` (não existe) e todos os pods ficaram em
+`ImagePullBackOff`. Hoje:
+
+- o registry é o addon `registry` do microk8s, em **`localhost:32000`**
+  (NodePort) — não depende do Docker;
+- o build local é **podman** (build de usuário, sem daemon):
+  `podman build ...` + `podman push localhost:32000/...`. Docker fica parado.
+
+Sequência de recuperação:
 
 ```bash
-# 1. Docker (está disabled: precisa de start manual)
-sudo systemctl start docker
-docker ps --filter name=incident-registry   # sobe sozinho pelo restart policy
+# 1. O registry é um pod do microk8s; confirme
+curl -s http://localhost:32000/v2/_catalog
 
-# 2. O microk8s cai quando o Docker estava fora — reinicie
-sudo microk8s start
-microk8s status --wait-ready
-
-# 3. Confirme que as imagens sobreviveram (ficam no volume do registry)
-curl -s http://localhost:5000/v2/_catalog
-
-# 4. Force o pull nos pods parados
+# 2. Forçe o pull nos pods parados
 microk8s kubectl -n agent-system rollout restart deploy
+
+# 3. Aguarde o rollout
+microk8s kubectl -n agent-system rollout status deploy/agent-redator --timeout=180s
 ```
 
 Se `/_catalog` vier vazio, o volume do registry se perdeu: republique as
 imagens com o bloco abaixo.
 
-Para não repetir o problema:
-```bash
-sudo systemctl enable docker   # sobe junto com a máquina
-```
-
 Se o registry foi perdido (disco limpo), republique as imagens:
 
 ```bash
-# docker-build usa contexto na raiz e tag $(REGISTRY)/agent-<x>:$(TAG).
-make docker-build REGISTRY=localhost:5000 TAG=dev
-docker push localhost:5000/agent-redator:dev
-docker push localhost:5000/agent-triador:dev
-docker push localhost:5000/agent-especialista:dev
-docker push localhost:5000/agent-handoff:dev
+# contexto de build é a RAIZ (Dockerfiles fazem COPY shared)
+for a in redator triador especialista handoff; do
+  podman build -f agents/$a/Dockerfile -t localhost:32000/agent-$a:dev .
+  podman push localhost:32000/agent-$a:dev --tls-verify=false
+done
 microk8s kubectl -n agent-system rollout restart deploy
 ```
 
@@ -94,15 +88,17 @@ ao código, e `/metrics` respondendo 404 em um pod é o sintoma disso.
 > O pod só puxa imagem nova quando o rollout reinicia. `imagePullPolicy` é
 > `Always` em dev, mas o pull acontece na criação do pod.
 
-### 1.1 Republicar as imagens com o código do beta
+### 1.1 Republicar as imagens com o código da v1.0.0
 
 As imagens no registry podem ser anteriores ao release (`/metrics` respondendo
 404 dentro do pod é o sintoma). Para alinhar o cluster ao código:
 
 ```bash
 cd /home/cflb/workz/iamcflb/ideias-perigosas/incident-pipeline
-make docker-build REGISTRY=localhost:5000 TAG=dev
-make docker-push   REGISTRY=localhost:5000 TAG=dev
+for a in redator triador especialista handoff; do
+  podman build -f agents/$a/Dockerfile -t localhost:32000/agent-$a:dev .
+  podman push localhost:32000/agent-$a:dev --tls-verify=false
+done
 microk8s kubectl -n agent-system rollout restart deploy
 
 # Confirme: /metrics deve responder 200 agora
@@ -110,20 +106,24 @@ microk8s kubectl -n agent-system exec deploy/agent-triador -c triador -- \
   python -c "import urllib.request;print(urllib.request.urlopen('http://127.0.0.1:8080/metrics',timeout=3).status)"
 ```
 
-Se `agent-ingest` ainda não existir no cluster, aplique o manifest novo:
+Se `agent-ingest` ainda não existir no cluster, aplique o chart:
 
 ```bash
 make deploy-dev    # helm upgrade --install ... -f charts/incident-pipeline/values-dev.yaml
 ```
 
-## 2. Desbloquear a entrega (o único item pendente)
+## 2. Confirmar a entrega (webhook e LLM)
 
-O handoff está em backoff **de propósito**: nenhum canal entregou, então ele não
+> **Este bloco descreve o ambiente de 14/dez (Secret vazio, Google Chat).** No
+> estado atual (v1.0.0) o Secret já está preenchido: Discord
+> (`discord-webhook-url`) e OpenRouter (`openai-api-key`), com o modelo no
+> ConfigMap `pipeline-settings`. Use os mesmos comandos trocando o canal.
+
+O handoff fica em backoff **de propósito** enquanto nenhum canal entrega: ele não
 marca o incidente como processado e retenta.
 
 ```bash
-# O CLI descobre o nome real do secret (sufixo do kustomize) sozinho e testa a
-# URL antes de gravar. Não é preciso montar base64 na mão.
+# O CLI testa a URL antes de gravar. Não é preciso montar base64 na mão.
 export IP_KUBECTL="microk8s kubectl"
 python3 scripts/incident_pipeline_cli.py set-webhook \
   --canal google-chat --send-test --restart
@@ -133,7 +133,7 @@ Ele lê a URL de `WEBHOOK_URL` ou pede oculta, envia um card de teste e só grav
 no Secret se o canal responder 2xx. Se preferir o comando manual:
 
 ```bash
-# 1. Descubra o nome real do secret (tem sufixo do kustomize)
+# 1. O Secret é sempre `agent-secrets` (existingSecret do chart)
 SECRET=$(microk8s kubectl -n agent-system get deploy agent-handoff \
   -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="GOOGLE_CHAT_WEBHOOK_URL")].valueFrom.secretKeyRef.name}')
 
@@ -147,10 +147,10 @@ microk8s kubectl -n agent-system rollout restart deploy/agent-handoff
 
 Os incidentes que estavam em backoff são entregues automaticamente.
 
-> **O secret não é mais recriado por deploy.** Desde o B-18 (Helm único) o
-> chart recebe `existingSecret` e nunca cria `kind: Secret`; `helm upgrade` não
-> apaga nem zera credenciais. O aviso antigo sobre `apply -k` regenerar o
-> secret vazio deixou de valer quando o kustomize foi removido.
+> **O secret não é recriado por deploy.** Desde o B-18 (Helm único) o
+> chart recebe `existingSecret` (`agent-secrets`) e nunca cria `kind: Secret`;
+> `helm upgrade` não apaga nem zera credenciais. O sufixo de hash do kustomize
+> não existe mais.
 
 ### O `kubectl apply` que caía no cluster ERRADO (resolvido)
 
@@ -220,22 +220,26 @@ recebido a mensagem. Se o webhook estiver vazio, o handoff retenta em backoff
 Detalhe em [../docs/backlog.md](../docs/backlog.md) e no escopo declarado do
 release em [../CHANGELOG.md](../CHANGELOG.md).
 
-Estado deste ambiente:
+Estado deste ambiente (v1.0.0 — 2026-12-20):
 
-- **Secret vazio.** É o único bloqueio real: sem webhook/LLM configurado, o
-  handoff fica em backoff e o especialista usa o fallback estático (§2 e
-  `incident_pipeline_cli.py set-llm`).
-- **CI não implanta.** Os jobs `deploy-dev` e `deploy-prod` aparecem **verdes
-  mas são pulados**: sem `KUBECONFIG_DEV`/`KUBECONFIG_PROD` nos secrets do
-  repositório, os passos `Set up kubectl`, `Deploy` e `Wait for rollout` são
-  skipped. Push no `main` **não** atualiza o cluster; a implantação é manual:
-  `make docker-build && make docker-push && make deploy-dev` (§1.1).
-- **Pacotes do GHCR são privados.** O push funciona, mas o cluster só puxa de
-  `localhost:5000`. Para usar GHCR, crie um `imagePullSecret`.
-- **Tag `v1.0.0-beta.1` publicada** (14/dez), com imagens
-  `ghcr.io/iamcflb/incident-pipeline/agent-*:1.0.0-beta.1` e
-  `:v1.0.0-beta.1`. O cluster roda o mesmo código (só o CI mudou depois do
-  deploy).
-- **Candidatos da v1.0.0:** B-12 (cobertura 50–73% → 80%), B-14 (política de
-  dados para LLM externo), B-15 (timeout do cliente LLM), B-18 (um único
-  caminho de deploy) e B-19 (ServiceMonitor + smoke de scrape).
+- **Secret preenchido.** Discord e OpenRouter configurados no `agent-secrets`
+  (`discord-webhook-url`, `openai-api-key`); o modelo vem do ConfigMap
+  `pipeline-settings` (`incident-pipeline-cli set-llm`). `doctor` confere.
+- **O cluster roda imagens locais.** `localhost:32000/agent-*:dev` (tag mutável,
+  `imagePullPolicy: Always`) — buildadas na máquina e empurradas pelo addon
+  `registry` do microk8s. Pacotes do GHCR são privados; para usá-los no cluster é
+  preciso `imagePullSecret`.
+- **Deploy é Helm, caminho único** (B-18). Em dev:
+  `make deploy-dev` → `helm upgrade --install ... -f charts/incident-pipeline/values-dev.yaml`.
+  O `kustomize` (`k8s/`) não existe mais.
+- **CI não implanta.** Os jobs `deploy-dev`/`deploy-hml`/`deploy-prod` ficam
+  **verdes mas são pulados** sem `KUBECONFIG_DEV`/`KUBECONFIG_HML`/`KUBECONFIG_PROD`
+  nos secrets do repositório. Push no `main` **não** atualiza o cluster.
+- **Tag `v1.0.0` publicada** (20/dez): imagens
+  `ghcr.io/iamcflb/incident-pipeline/agent-*:1.0.0`, `:v1.0.0` e `:production`.
+  O beta.1 (14/dez) continua existindo como tag.
+- **Landing no Pages**: o workflow `pages.yml` falha com 403 até ativar
+  Settings → Pages → Source: GitHub Actions.
+- **Abertos na v1.0.0:** B-12 (cobertura 58–74% → 80%, P1), B-13 (logs do pod),
+  B-17 (config centralizada), B-20 (`doctor` no cluster) e B-30..B-34
+  (segurança). Ver [docs/release-v1.0.0.md](../docs/release-v1.0.0.md).
