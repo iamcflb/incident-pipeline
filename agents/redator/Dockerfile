@@ -11,10 +11,17 @@ ENV PATH="/opt/venv/bin:$PATH"
 
 COPY shared ./shared/
 COPY agents/redator ./agents/redator/
+# setuptools 79.0.1 (bundled no python:3.11-slim) traz deps vendored com
+# CVE alto: jaraco.context 5.3.0 (fix 6.1.0) e wheel 0.45.1 (fix 0.46.2).
+RUN pip install --no-cache-dir --upgrade "setuptools>=84.1.0" "wheel>=0.46.2"
 RUN pip install --no-cache-dir ./shared ./agents/redator
 
 # ---- Runtime ----
 FROM python:3.11-slim
+
+# Remover setuptools/wheel da base Python (nao sao usados em runtime;
+# contem deps vendored com CVE alto — ver builder acima).
+RUN python -m pip uninstall -y setuptools wheel >/dev/null 2>&1 || true
 
 RUN groupadd -r appuser && useradd -r -g appuser -u 1000 appuser
 
