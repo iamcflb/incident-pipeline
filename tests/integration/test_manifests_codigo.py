@@ -61,51 +61,38 @@ def _envs_lidas_no_watcher(agente: str) -> set[str]:
     return set(re.findall(r'os\.getenv\(\s*"([A-Z0-9_]+)"', texto))
 
 
-def _deployments_renderizados(*extra_args: str) -> dict[str, dict]:
-    """Deployments do `helm template`, por nome."""
-    import shutil
-    import subprocess
+def _deployments_renderizados(*extra_args: str) -> dict[str, str]:
+    """Deployments do `helm template`, por nome -> texto do documento.
 
-    import yaml
+    Usa o helper stdlib (`helm_text`) em vez de PyYAML: o job `Test Integration`
+    do CI instala so os pacotes do repo, sem PyYAML (decisao no a6... — commit
+    a7c2ddc). `yaml` aqui quebrava o CI com ModuleNotFoundError.
+    """
+    from helm_text import deployments, render
 
-    helm = "helm" if shutil.which("helm") else "microk8s helm"
-    # Os blocos de `customConfig` são condicionais. Os `--set` de base ligam os
-    # que NÃO são mutuamente exclusivos; os de redação ficam de fora porque
-    # `redactionPatternsConfigMap` e `redactionPatternsInline` são um `if/else`
+    # Os blocos de `customConfig` sao condicionais. Os `--set` de base ligam os
+    # que NAO sao mutuamente exclusivos; os de redacao ficam de fora porque
+    # `redactionPatternsConfigMap` e `redactionPatternsInline` sao um `if/else`
     # — quem chama escolhe qual modo testar.
-    base = f"{helm} template t {CHART} -n agent-system".split()
-    base += [
+    base = [
         "--set", "customConfig.triadorKeywordsConfigMap=k",
         "--set", "customConfig.especialistaKbConfigMap=kb",
     ]
-    proc = subprocess.run(
-        [*base, *extra_args],
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
-    assert proc.returncode == 0, proc.stderr
-    saida: dict[str, dict] = {}
-    for doc in yaml.safe_load_all(proc.stdout):
-        if doc and doc.get("kind") == "Deployment":
-            saida[doc["metadata"]["name"]] = doc
-    return saida
+    texto = render(*base, *extra_args)
+    return deployments(texto)
 
 
 def _envs_declaradas_no_manifest(agente: str) -> set[str]:
     """Nomes declarados em `env:` no deployment renderizado pelo chart.
 
     Une dois renders porque `PADROES_CUSTOMIZADOS` (inline) e
-    `PADROES_CUSTOMIZADOS_PATH` (ConfigMap) são mutuamente exclusivos no
-    template: um `else if` escolhe um dos dois. Olhar só um render acusaria
+    `PADROES_CUSTOMIZADOS_PATH` (ConfigMap) sao mutuamente exclusivos no
+    template: um `else if` escolhe um dos dois. Olhar so um render acusaria
     falta do outro.
     """
+    from helm_text import env_names
+
     envs: set[str] = set()
-    # Cada tupla é um MODO de configuração onde um if/else do template escolhe
-    # ramos diferentes. Unir os renders é o que evita falso negativo:
-    #   - redação: ConfigMap OU inline
-    #   - LLM: settingsConfigMap OU values
     for extra in (
         ("--set", "customConfig.redactionPatternsConfigMap=p"),
         (
@@ -116,7 +103,7 @@ def _envs_declaradas_no_manifest(agente: str) -> set[str]:
     ):
         dep = _deployments_renderizados(*extra).get(f"agent-{agente}")
         assert dep is not None, f"deployment agent-{agente} ausente no chart"
-        envs |= {e["name"] for e in (dep["spec"]["template"]["spec"]["containers"][0].get("env") or [])}
+        envs |= env_names(dep)
     return envs
 
 
@@ -148,11 +135,10 @@ def test_especialista_tem_wiring_completo_de_llm():
     agente cai no fallback estático e a "análise por LLM" é mock, sem erro.
     Este teste cobre os dois modos.
     """
+    from helm_text import env_names
+
     dep = _deployments_renderizados("--set", "settingsConfigMap=pipeline-settings")
-    envs = {
-        e["name"]
-        for e in dep["agent-especialista"]["spec"]["template"]["spec"]["containers"][0]["env"]
-    }
+    envs = env_names(dep["agent-especialista"])
     for esperada in ("USAR_LLM", "MODELO_LLM", "LLM_BASE_URL", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
         assert esperada in envs, f"especialista (settingsConfigMap) sem {esperada}"
 
@@ -160,10 +146,7 @@ def test_especialista_tem_wiring_completo_de_llm():
         "--set-string", "agents.especialista.llmBaseUrl=https://x/v1",
         "--set", "agents.especialista.modeloLlm=m",
     )
-    envs2 = {
-        e["name"]
-        for e in dep2["agent-especialista"]["spec"]["template"]["spec"]["containers"][0]["env"]
-    }
+    envs2 = env_names(dep2["agent-especialista"])
     for esperada in ("MODELO_LLM", "LLM_BASE_URL"):
         assert esperada in envs2, f"especialista (values) sem {esperada}"
 
@@ -174,9 +157,11 @@ def test_watchers_sao_descobertos_pelo_prometheus():
     Só os watchers: eles servem /metrics via agent_shared.health. O ingest
     expõe apenas /health, então anotá-lo faria o Prometheus scrapear 404.
     """
+    from helm_text import annotations
+
     dep = _deployments_renderizados()
     for agente in AGENTES:
-        anot = (dep[f"agent-{agente}"]["spec"]["template"]["metadata"].get("annotations") or {})
+        anot = annotations(dep[f"agent-{agente}"])
         assert anot.get("prometheus.io/scrape") == "true", (
             f"agent-{agente} não é descoberto pelo Prometheus"
         )

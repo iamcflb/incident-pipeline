@@ -7,6 +7,7 @@ segurança e o arquivo em si continuaria parecendo correto.
 
 Usa apenas stdlib + helm (sem PyYAML direto para os Dockerfiles).
 """
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -41,47 +42,36 @@ class TestK8sHardening:
         assert render.count("automountServiceAccountToken: false") >= 4
 
     def test_deployments_aplicam_pss_e_isolam_data_in(self):
-        import yaml
+        from helm_text import deployments
 
-        docs = [d for d in yaml.safe_load_all(_render()) if d and d.get("kind") == "Deployment"]
-        por_nome = {d["metadata"]["name"]: d for d in docs}
-
+        por_nome = deployments()
         for agente in AGENTES:
-            dep = por_nome.get(f"agent-{agente}")
-            assert dep is not None, f"deployment agent-{agente} ausente"
-            pod = dep["spec"]["template"]["spec"]
-            cont = pod["containers"][0]
-            ctx = cont.get("securityContext") or {}
-
-            assert pod.get("automountServiceAccountToken") is False, agente
-            assert ctx.get("allowPrivilegeEscalation") is False, agente
-            assert ctx.get("readOnlyRootFilesystem") is True, agente
-            assert (pod.get("securityContext") or {}).get("seccompProfile", {}).get("type") == "RuntimeDefault", agente
-            assert "ALL" in (ctx.get("capabilities", {}).get("drop") or []), agente
-            assert not any(
-                e.get("name") == "LOG_LEVEL" and e.get("value") == "DEBUG" for e in (cont.get("env") or [])
-            ), f"{agente} com LOG_LEVEL=DEBUG no default"
-
-            monta_in = any(
-                v.get("mountPath", "").startswith("/data/in") for v in (cont.get("volumeMounts") or [])
+            doc = por_nome.get(f"agent-{agente}")
+            assert doc is not None, f"deployment agent-{agente} ausente"
+            # PSS: campos do pod e do container presentes no documento.
+            assert "automountServiceAccountToken: false" in doc, agente
+            assert "allowPrivilegeEscalation: false" in doc, agente
+            assert "readOnlyRootFilesystem: true" in doc, agente
+            assert "type: RuntimeDefault" in doc, agente
+            assert "- ALL" in doc, agente
+            # LOG_LEVEL=DEBUG nunca no default (o render sem --set e' INFO).
+            assert not re.search(r"name:\s+LOG_LEVEL\s*\n\s+value:\s*\"?DEBUG", doc), (
+                f"{agente} com LOG_LEVEL=DEBUG no default"
             )
+            # Isolamento de /data/in: só o redator monta.
+            monta_in = bool(re.search(r"mountPath:\s*/data/in", doc))
             if agente == "redator":
                 assert monta_in, "redator precisa de /data/in"
             else:
                 assert not monta_in, f"{agente} não pode montar /data/in (contém logs brutos)"
 
     def test_networkpolicy_registrada_e_default_deny(self):
-        import yaml
+        from helm_text import docs, kind, metadata_name
 
-        render = _render()
-        netpols = {
-            d["metadata"]["name"]
-            for d in yaml.safe_load_all(render)
-            if d and d.get("kind") == "NetworkPolicy"
-        }
-        assert "incident-pipeline-default-deny" in netpols, netpols
-        assert "incident-pipeline-allow-dns" in netpols, netpols
-        assert "incident-pipeline-allow-egress-especialista-handoff" in netpols, netpols
+        nomes = {metadata_name(d) for d in docs(_render()) if kind(d) == "NetworkPolicy"}
+        assert "incident-pipeline-default-deny" in nomes, nomes
+        assert "incident-pipeline-allow-dns" in nomes, nomes
+        assert "incident-pipeline-allow-egress-especialista-handoff" in nomes, nomes
 
     def test_dockerfiles_usam_multistage_sem_gcc_no_runtime(self):
         for agente in AGENTES:

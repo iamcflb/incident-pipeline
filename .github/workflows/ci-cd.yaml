@@ -298,6 +298,10 @@ jobs:
       - name: pip-audit (CVEs nas dependências)
         run: |
           pip install pip-audit
+          # O setuptools bundled com o Python do runner (3.11) é 79.0.1, com 3
+          # CVEs (fix em 83.0.0/84.1.0: PYSEC-2026-3447 e GHSA-xmj3-9gf7-h52w).
+          # Não vem de pyproject nosso — atualizar antes de auditar.
+          pip install --upgrade -q "setuptools>=84.1.0"
           # Audita os extras que a imagem instala (handoff: slack, jira, llm).
           pip install -q "./shared" "./agents/redator" "./agents/triador" \
             "./agents/especialista[llm]" "./agents/handoff[slack,jira]" || true
@@ -306,6 +310,10 @@ jobs:
       - name: pip-audit (CVEs nas dependências)
         run: |
           pip install pip-audit
+          # O setuptools bundled com o Python do runner (3.11) é 79.0.1, com 3
+          # CVEs (fix em 83.0.0/84.1.0: PYSEC-2026-3447 e GHSA-xmj3-9gf7-h52w).
+          # Não vem de pyproject nosso — atualizar antes de auditar.
+          pip install --upgrade -q "setuptools>=84.1.0"
           # Audita os extras que a imagem instala (handoff: slack, jira, llm).
           pip install -q "./shared" "./agents/redator" "./agents/triador" \
             "./agents/especialista[llm]" "./agents/handoff[slack,jira]" || true

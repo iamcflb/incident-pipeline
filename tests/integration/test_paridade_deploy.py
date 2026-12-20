@@ -64,8 +64,12 @@ def _helm_disponivel() -> bool:
 
 
 def _rendered_env() -> dict[str, set[str]]:
-    """Env declarada por cada deployment no `helm template`, por componente."""
-    import yaml
+    """Env declarada por cada deployment no `helm template`, por componente.
+
+    Le o texto com `helm_text` (stdlib) — o job `Test Integration` do CI nao
+    instala PyYAML (decisao `a7c2ddc`).
+    """
+    from helm_text import deployments, env_names
 
     helm = "helm" if shutil.which("helm") else "microk8s helm"
     por_componente: dict[str, set[str]] = {}
@@ -80,13 +84,9 @@ def _rendered_env() -> dict[str, set[str]]:
         )
         assert proc.returncode == 0, f"helm template falhou:\n{proc.stderr}"
 
-        for doc in yaml.safe_load_all(proc.stdout):
-            if not doc or doc.get("kind") != "Deployment":
-                continue
-            nome = doc["metadata"]["name"].removeprefix("agent-")
-            containers = doc["spec"]["template"]["spec"]["containers"]
-            envs = {e["name"] for e in (containers[0].get("env") or [])}
-            por_componente.setdefault(nome, set()).update(envs)
+        for nome, doc in deployments(proc.stdout).items():
+            componente = nome.removeprefix("agent-")
+            por_componente.setdefault(componente, set()).update(env_names(doc))
     return por_componente
 
 
@@ -140,9 +140,9 @@ def test_chart_nao_cria_secret() -> None:
         check=False,
     )
     assert proc.returncode == 0
-    import yaml
+    from helm_text import docs, kind
 
-    kinds = [d.get("kind") for d in yaml.safe_load_all(proc.stdout) if d]
+    kinds = [kind(d) for d in docs(proc.stdout)]
     assert "Secret" not in kinds, (
         "o chart criou um Secret. Credencial entra por `existingSecret`; "
         "Secret no chart é apagado a cada upgrade (B-21)."
