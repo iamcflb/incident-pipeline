@@ -110,7 +110,9 @@ credencial. Para chamar de 1.0.0, faltavam (em ordem de prioridade, ver
 Critério de pronto: um time que nunca viu o projeto consegue instalá-lo e
 alimentá-lo seguindo só a documentação, sem `kubectl exec` e sem pedir ajuda.
 
-**Estado em 2026-12-20:** quatro dos cinco itens estão fechados. **B-12** (cobertura
-80%) segue como P1 — não bloqueia instalar nem alimentar. A documentação foi
-alinhada ao Helm único (README, CONTRIBUTING, `docs/index.html`, guia-de-uso,
-COMO-RETOMAR); antes apontava para `k8s/`, que não existe mais.
+**Estado em 2026-12-20 — v1.0.0:** os cinco itens foram fechados (o quarto e o
+quinto por remoção do kustomize) e a tag `v1.0.0` foi publicada. **B-12**
+(cobertura 80%) foi rebaixado a P1 — não bloqueia instalar nem alimentar. A
+documentação foi alinhada ao Helm único (README, CONTRIBUTING, `docs/index.html`,
+guia-de-uso, COMO-RETOMAR). Escopo completo em
+[release-v1.0.0.md](release-v1.0.0.md).

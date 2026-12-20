@@ -159,8 +159,9 @@ Se você tem uma imagem, sabe de onde ela veio: `demo` é o que está na `main`,
 `dev-5e947f8` é o commit `5e947f8` na `dev`, `production` é um release já
 promovido.
 
-- `production` só é publicada em **tag estável** (`v1.0.0`). `v1.0.0-beta.1`
-  publica `v1.0.0-beta.1` e `1.0.0-beta.1`, mas **não** move produção.
+- `production` só é publicada em **tag estável** (`v1.0.0`). Um pré-release
+  como `v1.1.0-rc.1` publica `v1.1.0-rc.1` e `1.1.0-rc.1`, mas **não** move
+  produção.
 - `dev-<sha7>` torna o commit rastreável: `dev-5e947f8`.
 - `values-dev.yaml` usa `imagePullPolicy: Always` porque `dev` é tag mutável; em `hml`/`prod` o cache é desejado.
 
@@ -674,12 +675,12 @@ for rota in ('/health', '/metrics'):
 
 ## 📈 Roadmap
 
-Estado real em 2026-12-20: **v1.0.0-beta.1**. 371 testes, CI verde
+Estado real em 2026-12-20: **v1.0.0** (tag `v1.0.0`). 371 testes, CI verde
 (`pytest`, `ruff`, `mypy`, `helm lint`, `e2e`, imagens e tag de release).
-Detalhe priorizado em [docs/backlog.md](docs/backlog.md) e o escopo declarado
-do release em [CHANGELOG.md](CHANGELOG.md).
+Detalhe priorizado em [docs/backlog.md](docs/backlog.md); o escopo da versão em
+[CHANGELOG.md](CHANGELOG.md) e [docs/release-v1.0.0.md](docs/release-v1.0.0.md).
 
-### Feito (v0.1.0 → v1.0.0-beta.1)
+### Feito (v0.1.0 → v1.0.0)
 
 - [x] 4 micro-agentes com deploy independente (ADR 001)
 - [x] **Porta de entrada HTTP** — `agent-ingest` com `POST /ingest` e `/alerts/alertmanager` (chart Helm, caminho único desde o B-18)

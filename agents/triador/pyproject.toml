@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-triador"
-version = "1.0.0b1"
+version = "1.0.0"
 description = "Agente Triador - Classifica domínio de incidentes técnicos"
 requires-python = ">=3.11"
 license = "Apache-2.0"

@@ -1,13 +1,15 @@
 # Backlog
 
-Estado em **2026-12-20**: **v1.0.0-beta.1** (`main`). 371 testes, `ruff` e
-`mypy` verdes, `helm lint` + `helm template`, CI verde e `make e2e` validando
-entrega real. Itens **B-01 a B-11** resolvidos; **B-12** (cobertura 58–74%,
-meta 80%) segue aberto como P1, junto com **B-13** (logs do pod), **B-17**
-(config centralizada), **B-20** (`doctor` no cluster) e os de segurança do
-plano (**B-30 a B-34**). Os itens de Fase 2 ficam para depois da 1.0.
+Estado em **2026-12-20**: **v1.0.0** (tag `v1.0.0`, `main`). 371 testes, `ruff`
+e `mypy` verdes, `helm lint` + `helm template`, CI verde e `make e2e` validando
+entrega real. Itens **B-01 a B-11** resolvidos; a rodada da 1.0.0 fechou **B-14,
+B-15, B-16, B-18, B-19, B-21, B-22, B-24, B-25 e B-29**. Seguem abertos **B-12**
+(cobertura 58–74%, meta 80%, P1), **B-13** (logs do pod), **B-17** (config
+centralizada), **B-20** (`doctor` no cluster) e os de segurança do plano
+(**B-30 a B-34**). Os itens de Fase 2 ficam para depois da 1.0.
 
-Escopo declarado do beta: [CHANGELOG.md](../CHANGELOG.md).
+Escopo declarado da versão: [CHANGELOG.md](../CHANGELOG.md) e
+[docs/release-v1.0.0.md](release-v1.0.0.md).
 
 ## Corrigido depois da auditoria (2026-12-10)
 

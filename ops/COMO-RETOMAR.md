@@ -1,12 +1,20 @@
 # Como retomar depois do desligamento
 
-Estado em 2026-12-14: **v1.0.0-beta.1** no código. Cluster no ar, 5 pods
-Running (`agent-ingest` incluso), handoff em backoff esperando o webhook do
-Google Chat, que continua vazio no Secret.
+Estado em 2026-12-20: **v1.0.0** (tag `v1.0.0`). Cluster no ar, 5 pods
+Running (`agent-ingest` incluso) em `agent-system`, com webhook do Discord e
+LLM configurados. Escopo da versão em
+[docs/release-v1.0.0.md](../docs/release-v1.0.0.md).
 
-> As imagens no registry são anteriores a este release. Depois de religar,
-> republique-as (§1.1) para os pods rodarem o código do beta — inclusive o
-> `/metrics` e o suporte a LLM.
+> ⚠️ **Não suba o `docker.service` nesta máquina.** A instrução antiga deste
+> documento ("suba o Docker primeiro") causou o incidente do `:80` documentado
+> em `~/workz/iamcflb/infra/docs/memoria/MEM-0017` — o Docker reescreve o
+> iptables e apaga o DNAT do ingress. O registry em uso é
+> `localhost:32000` (addon `registry` do microk8s), que não depende do Docker.
+> O microk8s é snap e sobe sozinho: `microk8s status --wait-ready`.
+
+> As imagens no registry local são `localhost:32000/agent-*:dev` (tag mutável,
+> `imagePullPolicy: Always`), construídas a partir da `main`. Depois de religar,
+> confira se os pods puxaram o código atual (§1.1).
 
 Memória completa da sessão:
 

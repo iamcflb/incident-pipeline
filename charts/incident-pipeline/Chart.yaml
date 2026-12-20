@@ -2,8 +2,8 @@ apiVersion: v2
 name: incident-pipeline
 description: Micro-agentes independentes para sanitização, triagem, análise e handoff de incidentes técnicos.
 type: application
-version: 1.0.0-beta.1
-appVersion: "1.0.0-beta.1"
+version: 1.0.0
+appVersion: "1.0.0"
 home: https://github.com/iamcflb/incident-pipeline
 keywords:
   - incidents

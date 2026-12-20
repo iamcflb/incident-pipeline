@@ -4,7 +4,25 @@ Todas as mudanças relevantes deste projeto. Formato baseado em
 [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versionamento
 [SemVer](https://semver.org/lang/pt-BR/).
 
-## [Não publicado]
+## [1.0.0] — 2026-12-20
+
+Primeira versão estável. O beta.1 tinha o ciclo completo (ingest → redator →
+triador → especialista → handoff) rodando localmente; a 1.0.0 fecha o que
+impedia chamar de estável: **um único caminho de deploy** (Helm), secret que
+`apply` não zera, política e timeout de LLM, auto-monitoramento da própria
+ferramenta, rate limit do ingest ligado por padrão e uma exposição de imagem
+com CVE alto corrigida.
+
+Escopo por ambiente:
+
+| Origem | Imagem | Ambiente | Secret |
+|---|---|---|---|
+| branch `dev` | `dev-<sha7>` | development | `KUBECONFIG_DEV` |
+| branch `main` | `demo` | hml / demo | `KUBECONFIG_HML` |
+| tag `v*` estável | `<versão>` + `production` | production | `KUBECONFIG_PROD` |
+
+`production` **só** anda em tag estável (o `v1.0.0-beta.1` publicou a versão,
+mas não moveu o ponteiro de produção).
 
 ### Mudado (breaking)
 
@@ -16,15 +34,8 @@ Todas as mudanças relevantes deste projeto. Formato baseado em
   O chart nunca cria `kind: Secret` (`existingSecret`); `values-dev.yaml` e
   `values-prod.yaml` são os ambientes. Teste de paridade impede `k8s/` de
   voltar.
-- **Nome da imagem = ambiente.** A branch `main` publica a imagem `demo`:
-  | Origem | Imagem | Ambiente | Secret |
-  |---|---|---|---|
-  | branch `main` | `demo` | hml / demo | `KUBECONFIG_HML` |
-  | branch `dev` | `dev-<sha7>` | development | `KUBECONFIG_DEV` |
-  | tag `v*` estável | `<versão>` + `production` | production | `KUBECONFIG_PROD` |
-  `production` **só** anda em tag estável: um `v1.0.0-beta.1` publica a versão
-  mas não move o ponteiro de produção.
-- Novo overlay `k8s/overlays/hml` (2 réplicas, imagem `demo`, `Always`).
+- **Nome da imagem = ambiente.** A branch `main` publica a imagem `demo`
+  (ver tabela acima); `production` só em tag estável.
 
 ### Adicionado
 
@@ -60,8 +71,8 @@ Todas as mudanças relevantes deste projeto. Formato baseado em
   sempre teve a lógica (janela fixa por IP, 429), mas o processo real rodava
   com `rate_max=0`. Fora de ambiente `local` o default agora é 120 req/60s
   por IP; `INGEST_RATE_MAX`/`INGEST_RATE_WINDOW` ajustam (0 desliga
-  explicitamente). Declarado no kustomize base, no chart Helm
-  (`ingest.rateMax`/`rateWindow`) e no compose (dev com `0` explícito).
+  explicitamente). Declarado no chart Helm (`ingest.rateMax`/`rateWindow`) e
+  no compose (dev com `0` explícito).
 - **Landing page** (`docs/index.html`) + workflow `pages.yml`: página única
   autocontida (sem CDN, sem gerador de site), publicada no GitHub Pages.
   Apresenta problema, fluxo, instalação, canais e — principalmente — os
@@ -129,6 +140,43 @@ Todas as mudanças relevantes deste projeto. Formato baseado em
   `agent-ingest`.
 - `test_ci_contrato.py` e `test_manifests_codigo.py`: os nomes citam
   "overlay" do kustomize numa docstring; o conceito agora é "values" do Helm.
+
+### Limitações conhecidas desta versão
+
+Declaradas para não serem descobertas em produção:
+
+- **Cobertura de testes: 58–74% nos agentes** (shared 87%, redator 72%,
+  triador 58%, especialista 69%, handoff 74%). A meta de 80% (**B-12**) segue
+  aberta como P1 — não bloqueia instalar nem alimentar.
+- **Sem HPA/KEDA.** `values-prod.yaml` usa réplicas estáticas (2/2/2/2).
+  Escalonamento automático (ADR 005) não está implementado.
+- **PVC `ReadWriteOnce`.** Todos os agentes precisam cair no mesmo nó; não há
+  suporte a multi-nó (S3/RWX estão na Fase 2).
+- **Análise sem logs do pod (B-13).** O LLM vê o alerta, não o log do pod.
+- **Configuração espalhada (B-17).** Envs + Secret + values do Helm; sem um
+  `pipeline-config` único.
+- **`doctor` só fora do cluster (B-20).** Não há Job/CronJob de preflight.
+- **Itens de segurança B-30..B-34 abertos** (PII/entropia, guardrails de saída,
+  SSRF, regras `S`, HMAC no webhook).
+- **Credenciais vazias de fábrica.** Sem webhook/LLM configurado, o handoff
+  retenta em backoff (de propósito) e o incidente não é marcado como entregue.
+  Configure com `scripts/incident_pipeline_cli.py`
+  (`set-webhook`/`set-llm`); o chart não cria `Secret`.
+- **Pages (landing) falha até ativar GitHub Pages.** Workflow `pages.yml`
+  retorna 403 até Settings → Pages → Source: GitHub Actions
+  (`docs/operacao/publicar-landing-page.md`).
+
+### Verificação desta versão
+
+- `make test-fast` — **371 testes**, 0 falhas (~26s)
+- `make lint` — 6× `All checks passed`
+- `make typecheck` — 5× `Success`
+- `helm lint charts/incident-pipeline` — 0 failed
+- `helm template` nos 3 ambientes (`values-dev`, `values`, `values-prod`) — ok
+- CI verde (`pytest`, `ruff`, `mypy`, `helm lint`, `e2e`, `scan-images`/Trivy,
+  `pip-audit`, `build-images`, `gitleaks`)
+- Tag `v1.0.0` publica as imagens `ghcr.io/iamcflb/incident-pipeline/agent-*`
+  nas tags `1.0.0` e `v1.0.0`, mais `production`.
 
 ## [1.0.0-beta.1] — 2026-12-14
 
