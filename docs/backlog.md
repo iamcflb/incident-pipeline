@@ -349,12 +349,16 @@ orçamento de texto e o excedente sai da descrição.
   `charts/incident-pipeline/templates/prometheusrule.yaml` com
   `IncidentPipelineFalhas` (`increase(agent_pipeline_failures_total[15m]) > 0`,
   `for: 10m`), `IncidentPipelineRetryPreso` (`retry_pending > 0`, `for: 15m`) e
-  `IncidentPipelineSemScrape` (`up{job=~".*incident-pipeline.*"} == 0`). O
-  `ServiceMonitor` deste repo não expõe a métrica `up` com label de job
-  previsível sem o scrape; a regra usa regex. **Testado de verdade:** quebrei o
-  webhook do Discord, injetei alerta, `failures` subiu para 4 e as duas regras
-  entraram em `pending` com 1 alerta cada; restaurei o webhook e voltou
-  `1 sucesso`, `retry_pending=0`.
+  `IncidentPipelineSemScrape`
+  (`up{job=~"agent-(redator|triador|especialista|handoff)"} == 0`).
+  **O seletor do terceiro estava errado na v1.0.0** e foi corrigido na
+  v1.0.1: a expressão era `up{job=~".*incident-pipeline.*"}`, mas o Prometheus
+  operador nomeia o job pelo **nome do Service** (`agent-redator`, …), então
+  ela casava **zero séries** e o alerta nunca dispararia. Medido contra o
+  Prometheus do cluster: 0 séries com o regex antigo, 4 com o novo.
+  **Testado de verdade:** quebrei o webhook do Discord, injetei alerta,
+  `failures` subiu para 4 e as duas regras entraram em `pending` com 1 alerta
+  cada; restaurei o webhook e voltou `1 sucesso`, `retry_pending=0`.
 - **B-19 · ServiceMonitor ligado — RESOLVIDO (2026-12-20).** `metrics.serviceMonitor.enabled=true`
   em `values-dev.yaml` e `values-prod.yaml`, com `labels.release: obs` (o
   Prometheus deste cluster seleciona por esse label). **Corrigido no caminho:**

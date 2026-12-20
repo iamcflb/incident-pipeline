@@ -47,7 +47,13 @@ spec:
               sendo entregue (ver IncidentPipelineFalhas).
 
         - alert: IncidentPipelineSemScrape
-          expr: up{job=~".*incident-pipeline.*"} == 0
+          # O `job` deste alvo NÃO é o nome do chart: o Prometheus operador
+          # nomeia o job pelo NOME DO SERVICE. Os quatro Services do chart são
+          # `agent-<componente>`, então o job é `agent-redator`, `agent-triador`...
+          # A expressão anterior (`up{job=~".*incident-pipeline.*"}`) casava
+          # ZERO séries — o alerta nunca disparava (medido em 2026-12-20 contra
+          # o Prometheus vivo: 0 séries com o regex antigo, 4 com este).
+          expr: up{job=~"agent-(redator|triador|especialista|handoff)"} == 0
           for: 10m
           labels:
             severity: warning

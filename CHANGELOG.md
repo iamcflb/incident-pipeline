@@ -4,6 +4,22 @@ Todas as mudanças relevantes deste projeto. Formato baseado em
 [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versionamento
 [SemVer](https://semver.org/lang/pt-BR/).
 
+## [1.0.1] — 2026-12-20
+
+Patch só de um bug real descoberto depois de publicar a 1.0.0, validando os
+alertas contra o Prometheus do cluster.
+
+### Corrigido
+
+- **`IncidentPipelineSemScrape` nunca disparava.** A expressão era
+  `up{job=~".*incident-pipeline.*"} == 0`, mas o Prometheus operador nomeia o
+  `job` do alvo pelo **nome do Service** (`agent-redator`, `agent-triador`,
+  `agent-especialista`, `agent-handoff`). Medido contra o Prometheus do
+  cluster: **0 séries** com o regex antigo, **4** com o novo. Agora é
+  `up{job=~"agent-(redator|triador|especialista|handoff)"} == 0`.
+  Teste de regressão em `tests/integration/test_helm_chart.py`
+  (`test_alerta_de_scrape_usa_o_job_que_o_prometheus_realmente_cria`).
+
 ## [1.0.0] — 2026-12-20
 
 Primeira versão estável. O beta.1 tinha o ciclo completo (ingest → redator →

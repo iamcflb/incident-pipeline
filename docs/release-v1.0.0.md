@@ -125,7 +125,13 @@ era um target `down` permanente). Regras versionadas em
 |---|---|---|
 | `IncidentPipelineFalhas` | `increase(agent_pipeline_failures_total[15m]) > 0` | 10m |
 | `IncidentPipelineRetryPreso` | `agent_pipeline_retry_pending > 0` | 15m |
-| `IncidentPipelineSemScrape` | `up{job=~".*incident-pipeline.*"} == 0` | 10m |
+| `IncidentPipelineSemScrape` | `up{job=~"agent-(redator\|triador\|especialista\|handoff)"} == 0` | 10m |
+
+> **Nota (v1.0.1):** na v1.0.0 o `IncidentPipelineSemScrape` usava
+> `up{job=~".*incident-pipeline.*"}`. O Prometheus nomeia o `job` pelo **nome do
+> Service** (`agent-redator`, `agent-triador`…), então a expressão casava zero
+> séries e o alerta nunca dispararia. Corrigido na v1.0.1, com teste de
+> regressão em `tests/integration/test_helm_chart.py`.
 
 Medido no cluster: 4/4 targets `up`; quebrar o webhook do Discord faz
 `failures` subir e as regras entrarem em `pending`.
@@ -147,13 +153,16 @@ Medido no cluster: 4/4 targets `up`; quebrar o webhook do Discord faz
 
 ### CI/CD (`.github/workflows/ci-cd.yaml`)
 
-push em `main`/`dev` e tag `v*`:
+push em `main`/`dev` e tag `v*` — jobs do `.github/workflows/ci-cd.yaml`:
 
-`test-shared` · `test-redator` · `test-triador` · `test-especialista` ·
-`test-handoff` · `test-integration` · `helm-lint` · `e2e` · `gitleaks` ·
-`pip-audit` · `scan-images` → `build-images` → `deploy-dev` / `deploy-hml` /
-`deploy-prod` (jobs estáticos por ambiente; sem kubeconfig o deploy fica
-`skipped` com aviso, nunca finge implantar).
+| Job | O que faz |
+|---|---|
+| `test-shared`, `test-redator`, `test-triador`, `test-especialista`, `test-handoff` | pytest + `ruff` + `mypy` por pacote |
+| `test-integration` | `ruff` em `tests/integration` + `scripts`; `pytest tests/integration` com **Helm instalado** (os testes fazem `helm lint` e `helm template`); `make e2e` (`verify_watchers_e2e.py`) |
+| `security-scanning` | gitleaks 8.30.1 e `pip-audit` (binário/CLI) |
+| `scan-images` | Trivy 0.69.3 em cada imagem, **sem publicar**; bloqueia CVE alto/crítico com correção |
+| `build-images` | buildx + push (matriz por agente) |
+| `deploy-dev` / `deploy-hml` / `deploy-prod` | `helm upgrade --install` + `rollout status`; jobs estáticos por ambiente (sem kubeconfig: `skipped` com aviso, nunca finge implantar) |
 
 `pages.yml` publica `docs/index.html` (landing autocontida, sem CDN) — falha
 com 403 até ativar GitHub Pages em Settings → Pages → Source: GitHub Actions.

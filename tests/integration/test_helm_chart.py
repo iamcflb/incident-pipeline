@@ -116,3 +116,25 @@ class TestHelmChart:
             assert metrica in tpl, f"alerta sem {metrica}"
         values = (CHART / "values.yaml").read_text(encoding="utf-8")
         assert "alerts:" in values
+
+    def test_alerta_de_scrape_usa_o_job_que_o_prometheus_realmente_cria(self):
+        """Regressao: o label `job` e o NOME DO SERVICE, nao o nome do chart.
+
+        O Prometheus operador nomeia o job do alvo pelo Service. Os Services do
+        chart sao `agent-<componente>`, entao o job e `agent-redator` etc. — o
+        seletor antigo (`up{job=~".*incident-pipeline.*"}`) casava ZERO series
+        e o alerta nunca disparava (medido no cluster, 2026-12-20).
+        """
+        codigo = "\n".join(
+            ln
+            for ln in (TEMPLATES / "prometheusrule.yaml").read_text(encoding="utf-8").splitlines()
+            if not ln.lstrip().startswith("#")
+        )
+        linha = next(ln for ln in codigo.splitlines() if "up{job=~" in ln)
+        assert "incident-pipeline" not in linha, (
+            "o job nao tem o nome do chart: e agent-<componente>"
+        )
+        # Todo componente que expoe /metrics precisa estar no seletor.
+        for componente in ("redator", "triador", "especialista", "handoff"):
+            assert componente in linha, f"seletor do alerta sem {componente}"
+        assert "ingest" not in linha, "ingest nao tem /metrics"
