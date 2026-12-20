@@ -6,24 +6,48 @@ Todas as mudanças relevantes deste projeto. Formato baseado em
 
 ## [Não publicado]
 
-### Corrigido
+### Mudado (breaking)
 
-- **`kubectl apply -k` não apaga mais o Secret (B-21).** O `secretGenerator`
-  do `k8s/base/` recriava `agent-secrets` com 16 chaves vazias a cada apply;
-  medido: 15 de 16 em branco após um apply, e o handoff em retry infinito
-  (2833 tentativas, sem limite) sem nenhuma mensagem apontando a causa. O
-  Secret agora é criado pelo CLI ou por SealedSecret/Vault. Removido também
-  `k8s/base/config-secrets.yaml`, um Secret vazio fora de `resources`.
-- **CLI grava no Secret que os Deployments realmente usam.** Com mais de um
-  `agent-secrets-<hash>`, `resolver_secret` escolhia o primeiro em ordem
-  alfabética e o webhook ia para o órfão.
-- **`set-webhook --canal discord`.** O handoff já enviava para Discord, mas o
-  CLI não expunha o canal.
-- **User-Agent explícito no CLI.** O default do urllib é bloqueado pela
-  Cloudflare do discord.com (`error code: 1010`, HTTP 403); com UA próprio, 204.
+- **Helm é o único caminho de deploy (B-18).** O kustomize (`k8s/`) foi
+  removido: os dois caminhos haviam divergido em 11 vars só no kustomize
+  (`LLM_*`, `DISCORD_WEBHOOK_URL`, `RETENTION_DAYS`…) e 8 só no Helm
+  (`SMTP_*`, `EMAIL_*`, `TEAMS_*`). Agora é
+  `helm upgrade --install incident-pipeline charts/incident-pipeline -f values-<env>.yaml`.
+  O chart nunca cria `kind: Secret` (`existingSecret`); `values-dev.yaml` e
+  `values-prod.yaml` são os ambientes. Teste de paridade impede `k8s/` de
+  voltar.
+- **Nome da imagem = ambiente.** A branch `main` publica a imagem `demo`:
+  | Origem | Imagem | Ambiente | Secret |
+  |---|---|---|---|
+  | branch `main` | `demo` | hml / demo | `KUBECONFIG_HML` |
+  | branch `dev` | `dev-<sha7>` | development | `KUBECONFIG_DEV` |
+  | tag `v*` estável | `<versão>` + `production` | production | `KUBECONFIG_PROD` |
+  `production` **só** anda em tag estável: um `v1.0.0-beta.1` publica a versão
+  mas não move o ponteiro de produção.
+- Novo overlay `k8s/overlays/hml` (2 réplicas, imagem `demo`, `Always`).
 
 ### Adicionado
 
+- **Alertas sobre a própria ferramenta (B-16)** e **ServiceMonitor ligado
+  (B-19)**: o chart ganhou `templates/prometheusrule.yaml`
+  (`IncidentPipelineFalhas`, `IncidentPipelineRetryPreso`,
+  `IncidentPipelineSemScrape`) e o `ServiceMonitor` restringe o selector aos
+  4 watchers (o `agent-ingest` só tem `/health` — era um target `down`
+  permanente). Verificado no cluster: 4/4 targets `up`; quebrar o webhook do
+  Discord fez `failures` subir e as regras entrarem em `pending`.
+- **Título do alerta com identidade (B-24)**: `🔴 [KUBERNETES] Critical —
+  KubePodCrashLooping: alloy-zk85j`, a partir de `alertname`/`componente`
+  extraídos dos labels do Alertmanager (antes todo alerta tinha o mesmo
+  título).
+- **Prompt de execução no rodapé do card (B-25)**: `🤖 KubePodCrashLooping em
+  alloy-zk85j`. Só metadados — o log cru nunca entra (vetor de prompt
+  injection).
+- **Timeout explícito no cliente LLM (B-15)**: `LLM_TIMEOUT_SECONDS=60`,
+  `LLM_MAX_RETRIES=1` (o default do SDK é 10min com retry).
+- **Política de dados para LLM externo (B-14)**: `docs/politica-dados-llm.md`.
+- **`scripts/ingest-token.sh`**: rotaciona/valida o token do ingest nos 5
+  lugares (arquivo, 2 Secrets, config do Alertmanager, `.env`) com teste
+  negativo (antigo → 401, novo → 202).
 - **Varredura de imagem com Trivy no CI (S-06)**: job `scan-images` constrói
   cada imagem **sem publicar** e bloqueia CVE crítico/alto com correção
   disponível antes do `build-images`. Trivy e gitleaks rodam via **binário
@@ -53,6 +77,36 @@ Todas as mudanças relevantes deste projeto. Formato baseado em
 
 ### Corrigido
 
+- **Lease de pod morto bloqueava 10 min**: TTL 600s → 60s, seguro graças à
+  renovação em thread (heartbeat). O handoff agora tem prazo
+  (`HANDOFF_ESPERA_ANALISE_SEGUNDOS`) e entrega marcando "análise AUSENTE" em
+  vez de esperar para sempre.
+- **`set-llm` usava `--model` só no teste e descartava**: agora grava modelo e
+  endpoint no ConfigMap `pipeline-settings`, então trocar de modelo é uma
+  operação.
+- **Nenhum modelo hardcoded**: removidos os defaults `gpt-4` espalhados por
+  schemas/watcher/values; modelo vazio loga erro em vez de cair no mock.
+- **CI de deploy**: os 3 jobs ainda faziam `kustomize build` em `k8s/overlays/`
+  (removido no B-18); agora usam `helm upgrade --install`.
+- **Integração sem PyYAML**: testes novos usavam `yaml`; helper stdlib
+  `tests/integration/helm_text.py`.
+- **CVE alto nas imagens**: `setuptools` 79.0.1 do `python:3.11-slim` traz
+  `jaraco.context 5.3.0` e `wheel 0.45.1` vendored (CVE-2026-23949 /
+  CVE-2026-24049); builder atualiza setuptools/wheel e o runtime não os leva.
+- **`pip-audit` no CI**: setuptools do runner atualizado antes de auditar.
+- **`kubectl apply -k` não apaga mais o Secret (B-21).** O `secretGenerator`
+  do `k8s/base/` recriava `agent-secrets` com 16 chaves vazias a cada apply;
+  medido: 15 de 16 em branco após um apply, e o handoff em retry infinito
+  (2833 tentativas, sem limite) sem nenhuma mensagem apontando a causa. O
+  Secret agora é criado pelo CLI ou por SealedSecret/Vault. Removido também
+  `k8s/base/config-secrets.yaml`, um Secret vazio fora de `resources`.
+- **CLI grava no Secret que os Deployments realmente usam.** Com mais de um
+  `agent-secrets-<hash>`, `resolver_secret` escolhia o primeiro em ordem
+  alfabética e o webhook ia para o órfão.
+- **`set-webhook --canal discord`.** O handoff já enviava para Discord, mas o
+  CLI não expunha o canal.
+- **User-Agent explícito no CLI.** O default do urllib é bloqueado pela
+  Cloudflare do discord.com (`error code: 1010`, HTTP 403); com UA próprio, 204.
 - **Rate limit do ingest estava desligado no processo real (B-29)**: a
   lógica existia no handler (plano 1.4.3) mas o `main()` nunca a ligava.
   Ver "Adicionado" — agora é default protegido fora de local, com contrato
@@ -63,22 +117,6 @@ Todas as mudanças relevantes deste projeto. Formato baseado em
   Vault/SealedSecrets não existem; PSS e NetworkPolicy existem).
 - **Contagem de testes divergia em 4 documentos** (144, 198, 206). Todos agora
   dizem o mesmo número, com o tempo real de execução.
-
-### Mudado
-
-- **Nome da imagem = ambiente.** A branch `main` publica a imagem `demo`:
-  | Origem | Imagem | Ambiente | Secret |
-  |---|---|---|---|
-  | branch `main` | `demo` | hml / demo | `KUBECONFIG_HML` |
-  | branch `dev` | `dev-<sha7>` | development | `KUBECONFIG_DEV` |
-  | tag `v*` estável | `<versão>` + `production` | production | `KUBECONFIG_PROD` |
-
-  `production` **só** anda em tag estável: um `v1.0.0-beta.1` publica a versão
-  mas não move o ponteiro de produção.
-- Novo overlay `k8s/overlays/hml` (2 réplicas, imagem `demo`, `Always`).
-
-### Corrigido
-
 - `flavor: latest=false` no metadata-action. O default (`auto`) publicava
   `latest` em **qualquer** tag, então um beta movia o ponteiro de demo.
 - `environment: ${{ matrix.x }}` **não existe** no GitHub Actions: com matriz,
@@ -86,11 +124,11 @@ Todas as mudanças relevantes deste projeto. Formato baseado em
   ambiente não eram lidos. Deploy voltou a ser um job estático por ambiente.
 - Overlays `hml` e `prod` não mapeavam `agent-ingest`, que ficaria com a tag do
   manifest base em vez da imagem do ambiente.
-- `tests/integration/test_ci_contrato.py`: 9 testes travam o contrato
-  branch→overlay→secret→imagem e os guardas de tag.
-
-- Nada ainda. Próximo ciclo: ver o backlog da v1.0.0 em
-  [docs/backlog.md](docs/backlog.md).
+- `tests/integration/test_ci_contrato.py`: 12 testes travam o contrato
+  branch→values→secret→imagem, os guardas de tag e que cada ambiente gera
+  `agent-ingest`.
+- `test_ci_contrato.py` e `test_manifests_codigo.py`: os nomes citam
+  "overlay" do kustomize numa docstring; o conceito agora é "values" do Helm.
 
 ## [1.0.0-beta.1] — 2026-12-14
 

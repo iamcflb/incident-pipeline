@@ -137,7 +137,7 @@ Para entregar no Google Chat ou Discord de verdade, basta preencher a URL no
 Testes e qualidade:
 
 ```bash
-make test-fast     # 335 testes, ~3min
+make test-fast     # 371 testes, ~30s
 make lint && make typecheck
 make e2e           # pipeline real: ingest HTTP -> 4 watchers -> entrega
 ```
@@ -674,7 +674,7 @@ for rota in ('/health', '/metrics'):
 
 ## 📈 Roadmap
 
-Estado real em 2026-12-16: **v1.0.0-beta.1**. 335 testes, CI verde
+Estado real em 2026-12-20: **v1.0.0-beta.1**. 371 testes, CI verde
 (`pytest`, `ruff`, `mypy`, `helm lint`, `e2e`, imagens e tag de release).
 Detalhe priorizado em [docs/backlog.md](docs/backlog.md) e o escopo declarado
 do release em [CHANGELOG.md](CHANGELOG.md).
@@ -695,8 +695,11 @@ do release em [CHANGELOG.md](CHANGELOG.md).
 - [x] **Hardening** — redação ampliada e extensível, log JSON seguro, escape HTML no Handoff, PSS, least-privilege RBAC, NetworkPolicy e isolamento `/data/in`
 - [x] **LLM local & KB plugável** — `LLM_BASE_URL` (Ollama/vLLM/LiteLLM), prompt hardening `<INCIDENT_LOG>`, `BASE_CONHECIMENTO_PATH`
 - [x] **Ingest HTTP/Alertmanager & resiliência** — `redator.ingest` (`POST /ingest`, `/alerts/alertmanager`), autenticação Bearer fail-closed fora de local (S-04), rate limit por IP ligado por padrão em produção (120 req/60s, `INGEST_RATE_MAX`/`INGEST_RATE_WINDOW`), timeout de leitura (408) e retenção por `RETENTION_DAYS`
-- [x] **Helm chart GitOps-ready** — `charts/incident-pipeline/` com `existingSecret` e `ServiceMonitor`
-- [x] CI/CD: teste, lint, typecheck, Helm lint, E2E, build de imagem e **release por tag** (imagem versionada + deploy-prod)
+- [x] **Helm chart GitOps-ready** — `charts/incident-pipeline/` com `existingSecret`, `ServiceMonitor` e `PrometheusRule`
+- [x] **B-18 — Helm é o caminho único de deploy** (kustomize removido; paridade testada em `test_paridade_deploy.py`)
+- [x] **B-16 / B-19 — auto-monitoramento**: `ServiceMonitor` (4 targets `up`) e regras `IncidentPipelineFalhas`, `IncidentPipelineRetryPreso`, `IncidentPipelineSemScrape`
+- [x] **B-24 — título do alerta com identidade** (`alertname` + componente) e **B-25 — prompt de execução no rodapé** (só metadados)
+- [x] CI/CD: teste, lint, typecheck, Helm lint, E2E, Trivy, pip-audit, build de imagem e **release por tag** (imagem versionada + deploy-prod)
 - [x] Licença Apache 2.0
 
 ### Próximo
