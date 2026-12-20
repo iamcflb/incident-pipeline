@@ -33,11 +33,14 @@ Detalhes em [docs/operacao/ambiente-local-docker-compose.md](docs/operacao/ambie
 
 Uma imagem por ambiente, e o nome da imagem diz qual é:
 
-| Origem | Imagem | Overlay | Secret |
+| Origem | Imagem | Values (Helm) | Secret |
 |---|---|---|---|
-| branch `main` | `demo` | `k8s/overlays/hml` | `KUBECONFIG_HML` |
-| branch `dev` | `dev-<sha7>` | `k8s/overlays/dev` | `KUBECONFIG_DEV` |
-| tag `v*` estável | `<versão>` + `production` | `k8s/overlays/prod` | `KUBECONFIG_PROD` |
+| branch `main` | `demo` | `charts/incident-pipeline/values.yaml` | `KUBECONFIG_HML` |
+| branch `dev` | `dev-<sha7>` | `charts/incident-pipeline/values-dev.yaml` | `KUBECONFIG_DEV` |
+| tag `v*` estável | `<versão>` + `production` | `charts/incident-pipeline/values-prod.yaml` | `KUBECONFIG_PROD` |
+
+O chart Helm é o **único caminho de deploy** (B-18): o kustomize foi removido
+para não divergir em silêncio.
 
 **Antes de aplicar no cluster**, confira o contexto — `kubectl` do PATH pode
 apontar para outro cluster que também tem `agent-system`:

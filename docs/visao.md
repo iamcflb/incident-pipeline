@@ -98,14 +98,19 @@ Três sinais, em ordem de confiança:
 ## Escopo declarado da v1.0.0
 
 O beta (`v1.0.0-beta.1`) fecha o ciclo completo e roda localmente sem
-credencial. Para chamar de 1.0.0, faltam (em ordem de prioridade, ver
+credencial. Para chamar de 1.0.0, faltavam (em ordem de prioridade, ver
 [backlog](backlog.md)):
 
-1. **um único caminho de deploy** (B-18) — Helm e kustomize divergem hoje;
-2. política de dados para LLM externo (B-14);
-3. timeout explícito no cliente LLM (B-15);
-4. secret que não é zerado por `apply` (B-21);
-5. cobertura dos agentes de ~73% para 80% (B-12).
+1. **um único caminho de deploy** (B-18) — **RESOLVIDO**: Helm único, kustomize removido;
+2. política de dados para LLM externo (B-14) — **RESOLVIDO** (`docs/politica-dados-llm.md`);
+3. timeout explícito no cliente LLM (B-15) — **RESOLVIDO** (`LLM_TIMEOUT_SECONDS=60`);
+4. secret que não é zerado por `apply` (B-21) — **RESOLVIDO** (o chart não cria `Secret`);
+5. cobertura dos agentes de ~73% para 80% (B-12) — **ABERTO** (medido: 58–74%).
 
 Critério de pronto: um time que nunca viu o projeto consegue instalá-lo e
 alimentá-lo seguindo só a documentação, sem `kubectl exec` e sem pedir ajuda.
+
+**Estado em 2026-12-20:** quatro dos cinco itens estão fechados. **B-12** (cobertura
+80%) segue como P1 — não bloqueia instalar nem alimentar. A documentação foi
+alinhada ao Helm único (README, CONTRIBUTING, `docs/index.html`, guia-de-uso,
+COMO-RETOMAR); antes apontava para `k8s/`, que não existe mais.

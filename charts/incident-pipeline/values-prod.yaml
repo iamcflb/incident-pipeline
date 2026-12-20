@@ -28,3 +28,10 @@ storage:
 metrics:
   serviceMonitor:
     enabled: true
+    labels:
+      # O Prometheus do kube-prometheus-stack deste cluster seleciona por este label.
+      release: obs
+  alerts:
+    enabled: true
+    labels:
+      release: obs

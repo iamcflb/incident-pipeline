@@ -149,4 +149,12 @@ metrics:
   serviceMonitor:
     enabled: false
     interval: 30s
+    # O Prometheus do kube-prometheus-stack deste cluster seleciona
+    # ServiceMonitors por `release: obs`. Ponha esse label aqui (ou use
+    # `metrics.serviceMonitor.labels.release=obs` no values do ambiente).
+    labels: {}
+  # B-16: alertas sobre a própria ferramenta. Sem isto, o pipeline pode parar
+  # de entregar e o silêncio parecer "não houve incidente".
+  alerts:
+    enabled: false
     labels: {}

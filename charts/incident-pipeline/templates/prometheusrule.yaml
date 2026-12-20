@@ -1,0 +1,60 @@
+{{- if .Values.metrics.alerts.enabled }}
+# B-16 — alertas sobre a PRÓPRIA ferramenta.
+#
+# Sem isto o pipeline pode parar de entregar (canal quebrado, secret zerado,
+# watch travado) e ninguém fica sabendo: o Prometheus não reclama, o handoff não
+# vê nada, e o silêncio se parece com "não houve incidente".
+#
+# As métricas vêm de agent_shared.health (`/metrics` de cada watcher):
+#   agent_pipeline_failures_total{agent}   contador de falhas da sessão
+#   agent_pipeline_retry_pending{agent}    gauge: arquivos aguardando retry
+#   agent_pipeline_processed_total{agent}  contador de processados
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "incident-pipeline.name" . }}
+  labels:
+    {{- include "incident-pipeline.labels" . | nindent 4 }}
+    {{- with .Values.metrics.alerts.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: incident-pipeline
+      rules:
+        - alert: IncidentPipelineFalhas
+          expr: increase(agent_pipeline_failures_total[15m]) > 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: {{`incident-pipeline: {{ $labels.agent }} falhou` | quote}}
+            description: >-
+              O watcher {{`{{ $labels.agent }}`}} registrou falhas nos últimos
+              15 minutos. Causa comum: canal de entrega quebrado (webhook
+              inválido) ou secret zerado.
+
+        - alert: IncidentPipelineRetryPreso
+          expr: agent_pipeline_retry_pending > 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: {{`incident-pipeline: {{ $labels.agent }} com retry pendente há 15min` | quote}}
+            description: >-
+              Há {{`{{ $value }}`}} arquivo(s) aguardando retry no
+              {{`{{ $labels.agent }}`}}. Se persistir, o incidente não está
+              sendo entregue (ver IncidentPipelineFalhas).
+
+        - alert: IncidentPipelineSemScrape
+          expr: up{job=~".*incident-pipeline.*"} == 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: {{`incident-pipeline: scrape falhando em {{ $labels.job }}` | quote}}
+            description: >-
+              O Prometheus não consegue coletar /metrics de um pod do pipeline.
+              O agente pode estar morto, ou o ServiceMonitor apontar para um
+              endpoint sem /metrics.
+{{- end }}

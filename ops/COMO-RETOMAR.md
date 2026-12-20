@@ -105,7 +105,7 @@ microk8s kubectl -n agent-system exec deploy/agent-triador -c triador -- \
 Se `agent-ingest` ainda não existir no cluster, aplique o manifest novo:
 
 ```bash
-make deploy-dev    # kubectl apply -k k8s/overlays/dev
+make deploy-dev    # helm upgrade --install ... -f charts/incident-pipeline/values-dev.yaml
 ```
 
 ## 2. Desbloquear a entrega (o único item pendente)
@@ -139,8 +139,10 @@ microk8s kubectl -n agent-system rollout restart deploy/agent-handoff
 
 Os incidentes que estavam em backoff são entregues automaticamente.
 
-> **Cuidado:** `kubectl apply -k k8s/overlays/dev` regenera esse secret com
-> valor **vazio** e apaga o webhook. Depois de qualquer `apply`, reaplique a URL.
+> **O secret não é mais recriado por deploy.** Desde o B-18 (Helm único) o
+> chart recebe `existingSecret` e nunca cria `kind: Secret`; `helm upgrade` não
+> apaga nem zera credenciais. O aviso antigo sobre `apply -k` regenerar o
+> secret vazio deixou de valer quando o kustomize foi removido.
 
 ### O `kubectl apply` que caía no cluster ERRADO (resolvido)
 
@@ -151,7 +153,7 @@ stderr **sem ter sido chamado pelo comando**. A mensagem era
 **Causa encontrada em 14/dez:** o `kubectl` do PATH aponta para
 `k3d-theseed-k8s` (contexto `geoflow`, de **outro projeto**), e esse cluster
 tem um namespace `agent-system` **próprio**, com deployments de 40 dias e
-manifesto antigo. Todo `apply -k` deste repo caía lá. Não era fantasma: era o
+manifesto antigo. Todo `apply` deste repo caía lá. Não era fantasma: era o
 alvo errado.
 
 Confirme sempre antes de aplicar:

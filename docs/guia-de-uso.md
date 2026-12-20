@@ -217,20 +217,21 @@ persistido; só o caminho (`bruto_ref`). Se você encontrar o bruto ali, é bug.
 3. No cluster:
 
 ```bash
-kubectl -n agent-system patch secret agent-secrets-<hash> \
+kubectl -n agent-system patch secret agent-secrets \
   -p "{\"data\":{\"google-chat-webhook-url\":\"$(printf '%s' 'URL_AQUI' | base64 -w0)\"}}"
 kubectl -n agent-system rollout restart deploy/agent-handoff
 ```
 
-O nome do secret tem sufixo gerado pelo kustomize. Para descobrir:
+O Secret é sempre `agent-secrets` (o caminho kustomize, que anexava sufixo de
+hash, foi removido no B-18). Pode conferir:
 
 ```bash
 kubectl -n agent-system get deploy agent-handoff \
   -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="GOOGLE_CHAT_WEBHOOK_URL")].valueFrom.secretKeyRef.name}'
 ```
 
-> **Cuidado (histórico):** o caminho kustomize foi removido no B-18. O Secret
-> agora entra por `existingSecret` e nunca é recriado por deploy.
+> **O Secret nunca é recriado por deploy:** o chart recebe `existingSecret` e
+> não gera `kind: Secret`; `helm upgrade` não apaga credenciais.
 
 ### Outros canais
 

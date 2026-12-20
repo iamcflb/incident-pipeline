@@ -164,18 +164,19 @@ make logs              # logs de todos os serviços
 make down              # derruba (mantém ./data)</code></pre>
 
   <h3>Kubernetes</h3>
-  <p>Existem três overlays. O nome da imagem diz o ambiente:</p>
+  <p>O chart Helm é o caminho único de deploy (o kustomize foi removido no B-18). O nome da imagem diz o ambiente:</p>
   <table>
     <thead>
-      <tr><th>Overlay</th><th>Imagem</th><th>Réplicas</th></tr>
+      <tr><th>Values (Helm)</th><th>Imagem</th><th>Réplicas</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>k8s/overlays/dev</code></td><td><code>dev-&lt;sha7&gt;</code></td><td>1</td></tr>
-      <tr><td><code>k8s/overlays/hml</code></td><td><code>demo</code></td><td>2 + ingest</td></tr>
-      <tr><td><code>k8s/overlays/prod</code></td><td><code>production</code></td><td>3/3/2/3</td></tr>
+      <tr><td><code>charts/incident-pipeline/values-dev.yaml</code></td><td><code>dev</code></td><td>1</td></tr>
+      <tr><td><code>charts/incident-pipeline/values.yaml</code></td><td><code>demo</code></td><td>1</td></tr>
+      <tr><td><code>charts/incident-pipeline/values-prod.yaml</code></td><td><code>production</code></td><td>2</td></tr>
     </tbody>
   </table>
-  <pre><code>microk8s kubectl apply -k k8s/overlays/hml
+  <pre><code>microk8s helm -n agent-system upgrade --install incident-pipeline \
+  charts/incident-pipeline -f charts/incident-pipeline/values-prod.yaml
 microk8s kubectl -n agent-system get pods</code></pre>
 
   <div class="aviso-box">
@@ -183,8 +184,8 @@ microk8s kubectl -n agent-system get pods</code></pre>
        Enquanto o pacote estiver privado, o cluster não puxa sem credencial.
        Nesse caso, construa localmente:</p>
   </div>
-  <pre><code>make docker-build REGISTRY=localhost:5000 TAG=dev
-make docker-push   REGISTRY=localhost:5000 TAG=dev
+  <pre><code>make docker-build REGISTRY=localhost:32000 TAG=dev
+make docker-push   REGISTRY=localhost:32000 TAG=dev
 make deploy-dev</code></pre>
 
   <h3>Enviar um incidente</h3>

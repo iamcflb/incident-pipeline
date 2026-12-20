@@ -337,14 +337,23 @@ orçamento de texto e o excedente sai da descrição.
 
 ### P1 — observabilidade e operação
 
-- **B-16 · Alertas sobre a própria ferramenta** (`failures_total > 0`,
-  `retry_pending > 0` por N minutos).
-- **B-19 · ServiceMonitor ligado e Smoke test no cluster.** O chart já tem o
-  template; falta ligar por padrão e validar em CI que as métricas são
-  realmente coletadas. No local isso está provado: `make up-obs` mostra 5
-  targets `up` e o dashboard com dados. No cluster, o `ServiceMonitor` segue
-  `enabled: false` e o Prometheus do repo depende de anotações nos pods (que o
-  beta.1 adicionou).
+- **B-16 · Alertas sobre a própria ferramenta — RESOLVIDO (2026-12-20).**
+  `charts/incident-pipeline/templates/prometheusrule.yaml` com
+  `IncidentPipelineFalhas` (`increase(agent_pipeline_failures_total[15m]) > 0`,
+  `for: 10m`), `IncidentPipelineRetryPreso` (`retry_pending > 0`, `for: 15m`) e
+  `IncidentPipelineSemScrape` (`up{job=~".*incident-pipeline.*"} == 0`). O
+  `ServiceMonitor` deste repo não expõe a métrica `up` com label de job
+  previsível sem o scrape; a regra usa regex. **Testado de verdade:** quebrei o
+  webhook do Discord, injetei alerta, `failures` subiu para 4 e as duas regras
+  entraram em `pending` com 1 alerta cada; restaurei o webhook e voltou
+  `1 sucesso`, `retry_pending=0`.
+- **B-19 · ServiceMonitor ligado — RESOLVIDO (2026-12-20).** `metrics.serviceMonitor.enabled=true`
+  em `values-dev.yaml` e `values-prod.yaml`, com `labels.release: obs` (o
+  Prometheus deste cluster seleciona por esse label). **Corrigido no caminho:**
+  o seletor do ServiceMonitor casava também o `agent-ingest`, que só expõe
+  `/health` (não `/metrics`) — isso criaria um target `down` permanente. Agora
+  há `matchExpressions` restringindo a `component in [redator, triador,
+  especialista, handoff]`. Verificado no Prometheus: **4 targets, 4 `up`**.
 - **B-20 · `doctor` dentro do cluster.** O CLI roda na máquina do operador; um
   Job/CronJob de preflight detectaria secret vazio e canal quebrado sem
   `kubectl exec`.

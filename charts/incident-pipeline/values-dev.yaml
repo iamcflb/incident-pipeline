@@ -16,3 +16,15 @@ agents:
     usarLlm: true
   handoff:
     canais: "discord"
+
+# B-19/B-16: este cluster tem kube-prometheus-stack; os alertas do pipeline são
+# coletados e as regras de auto-monitoramento ficam ligadas.
+metrics:
+  serviceMonitor:
+    enabled: true
+    labels:
+      release: obs
+  alerts:
+    enabled: true
+    labels:
+      release: obs

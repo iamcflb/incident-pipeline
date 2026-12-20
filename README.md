@@ -79,7 +79,7 @@ O que a Fase 1 **não** faz, e por isso S3/Kafka continuam no roadmap:
 
 | Limitação | Quando dói | Solução |
 |-----------|-----------|---------|
-| PVC `ReadWriteOnce` (`k8s/base/pvc.yaml`) | montar o mesmo volume em pods de agentes em nodes diferentes | RWX (NFS/CEPH) ou S3 |
+| PVC `ReadWriteOnce` (`charts/incident-pipeline/templates/pvc.yaml`) | montar o mesmo volume em pods de agentes em nodes diferentes | RWX (NFS/CEPH) ou S3 |
 | Estado por agente, não compartilhado | duas réplicas do mesmo agente | fila (Kafka) com consumer group |
 | Artefatos morrem com o cluster (`local-path`) | retenção/auditoria de longo prazo | S3 com lifecycle (ADR 003) |
 
@@ -107,7 +107,7 @@ Nenhum desses três é bloqueio para o uso atual (um agente por etapa, cluster �
 ### Pré-requisitos
 
 Só para rodar o pipeline local: **Docker + Docker Compose**.
-Para o cluster, também: kubectl + microk8s e kustomize (ou Helm).
+Para o cluster: kubectl + Helm (o chart em `charts/incident-pipeline/` é o caminho único).
 
 ### Desenvolvimento Local (recomendado)
 
@@ -149,11 +149,11 @@ dashboard pronto em <http://127.0.0.1:3000>.
 
 O **nome da imagem** diz o ambiente (a branch pode ter outro nome):
 
-| Origem | Imagem publicada | Ambiente | Overlay | Secret |
+| Origem | Imagem publicada | Ambiente | Values (Helm) | Secret |
 |---|---|---|---|---|
-| branch `main` | `demo` | hml / demo | `k8s/overlays/hml` | `KUBECONFIG_HML` |
-| branch `dev` | `dev-<sha7>` | development | `k8s/overlays/dev` | `KUBECONFIG_DEV` |
-| tag `v*` estável | `<versão>` + `production` | production | `k8s/overlays/prod` | `KUBECONFIG_PROD` |
+| branch `main` | `demo` | hml / demo | `charts/incident-pipeline/values.yaml` | `KUBECONFIG_HML` |
+| branch `dev` | `dev-<sha7>` | development | `charts/incident-pipeline/values-dev.yaml` | `KUBECONFIG_DEV` |
+| tag `v*` estável | `<versão>` + `production` | production | `charts/incident-pipeline/values-prod.yaml` | `KUBECONFIG_PROD` |
 
 Se você tem uma imagem, sabe de onde ela veio: `demo` é o que está na `main`,
 `dev-5e947f8` é o commit `5e947f8` na `dev`, `production` é um release já
@@ -162,7 +162,7 @@ promovido.
 - `production` só é publicada em **tag estável** (`v1.0.0`). `v1.0.0-beta.1`
   publica `v1.0.0-beta.1` e `1.0.0-beta.1`, mas **não** move produção.
 - `dev-<sha7>` torna o commit rastreável: `dev-5e947f8`.
-- Os overlays usam `imagePullPolicy: Always` porque essas tags são mutáveis.
+- `values-dev.yaml` usa `imagePullPolicy: Always` porque `dev` é tag mutável; em `hml`/`prod` o cache é desejado.
 
 Os kubeconfigs são opcionais: sem o secret, o job de deploy é **pulado com
 aviso** (as imagens continuam sendo publicadas). Para implantar de verdade em
@@ -294,18 +294,8 @@ incident-pipeline/
 │   └── pyproject.toml
 ├── charts/
 │   └── incident-pipeline/ # Helm chart GitOps-ready (existingSecret, PSS, NetworkPolicy, ServiceMonitor)
-├── k8s/
-│   ├── base/              # Manifests base (least-privilege RBAC, PSS, NetworkPolicy)
-│   │   ├── namespace.yaml
-│   │   ├── pvc.yaml
-│   │   ├── rbac.yaml
-│   │   ├── networkpolicy.yaml
-│   │   ├── *-deployment.yaml
-│   │   ├── config-secrets.yaml (kustomize generators)
-│   │   └── kustomization.yaml
-│   └── overlays/
-│       ├── dev/           # 1 replica, recursos mínimos
-│       └── prod/          # 3+ replicas (estáticas), sem HPA
+├── charts/
+│   └── incident-pipeline/ # único caminho de deploy (Helm): templates + values{-dev,-prod}.yaml
 ├── docs/adr/              # Architecture Decision Records
 │   ├── 001-microservicos-agentes-independentes.md
 │   ├── 002-comunicacao-arquivos-s3-kafka.md
@@ -324,9 +314,16 @@ incident-pipeline/
 └── .github/workflows/ci-cd.yaml
 ```
 
-### Deploy GitOps com Helm (`charts/incident-pipeline`)
+### Deploy com Helm (`charts/incident-pipeline`)
 
-Para ambientes geridos por Argo CD ou Flux, use o chart em [`charts/incident-pipeline/`](charts/incident-pipeline/README.md):
+**O chart é o único caminho de deploy** (o kustomize foi removido no B-18: os dois caminhos divergiam em silêncio). Instale com:
+
+```bash
+helm -n agent-system upgrade --install incident-pipeline charts/incident-pipeline \
+  -f charts/incident-pipeline/values-dev.yaml
+```
+
+Detalhes e values em [`charts/incident-pipeline/`](charts/incident-pipeline/README.md):
 
 - Usa **`existingSecret`** (nunca gera `kind: Secret` vazio, evitando sobrescrever SealedSecrets/Vault no sync).
 - Aplica Pod Security Standards (`readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `drop: [ALL]`, `RuntimeDefault`), `automountServiceAccountToken: false` e `NetworkPolicy` default-deny.
@@ -393,7 +390,7 @@ curl -s localhost:8080/health | jq
 ```
 
 É o mesmo endpoint usado pelo `HEALTHCHECK` da imagem e pelas `livenessProbe`/
-`readinessProbe` dos quatro Deployments (`k8s/base/*-deployment.yaml`). Sem ele um pod
+`readinessProbe` dos quatro Deployments (`charts/incident-pipeline/templates/deployments.yaml`). Sem ele um pod
 ficaria `unhealthy` eternamente, porque os agentes não expõem outra API.
 
 ### Canal Google Chat (webhook de entrada)
@@ -420,8 +417,9 @@ python3 -m handoff /tmp/limpo.classificacao.json --canais google_chat
 #   (Server Settings -> Integrations -> Webhooks)
 ```
 
-No k8s o valor vem do secret `agent-secrets`, chave `google-chat-webhook-url`
-(vazia no kustomize base — preencha via SealedSecret ou `kubectl create secret`).
+No k8s o valor vem do secret `agent-secrets` (`existingSecret` do chart), chave
+`google-chat-webhook-url` — preencha com `incident-pipeline-cli set-webhook` ou
+SealedSecret. O chart NUNCA cria o Secret; `helm upgrade` não altera credenciais.
 Enquanto o webhook não estiver configurado o canal retorna `skipped`, e como
 nenhum canal entregou o handoff levanta `HandoffNaoEntregue` — o incidente
 **não** é marcado como processado e é retentado (ver B-01 no backlog).
@@ -431,8 +429,11 @@ O webhook do Chat limita a mensagem a 32.000 bytes; a descrição é cortada em
 
 ### Secrets (k8s)
 
+O Secret entra por `existingSecret` (default `agent-secrets`) — o chart não cria
+nem reescreve `kind: Secret`. Crie/popule uma vez por Usuário:
+
 ```yaml
-# k8s/base/secrets.yaml (gerado via kustomize secretGenerator)
+# Criado FORA do chart (SealedSecret, Vault, ou o CLI do projeto):
 apiVersion: v1
 kind: Secret
 metadata:
@@ -497,7 +498,7 @@ curl -s localhost:8080/metrics
 | `agent_pipeline_known_files{agent}` | `gauge` | `arquivos_conhecidos` |
 | `agent_pipeline_uptime_seconds{agent}` | `gauge` | `uptime_seconds` |
 
-No Helm chart (`charts/incident-pipeline`), habilite `metrics.serviceMonitor.enabled: true` para coleta automática via `kube-prometheus-stack`.
+No Helm chart, `metrics.serviceMonitor.enabled: true` liga a coleta automática via `kube-prometheus-stack` (já ligado em `values-prod.yaml`; em dev, `values-dev.yaml`).
 
 ### Logs
 
@@ -681,7 +682,7 @@ do release em [CHANGELOG.md](CHANGELOG.md).
 ### Feito (v0.1.0 → v1.0.0-beta.1)
 
 - [x] 4 micro-agentes com deploy independente (ADR 001)
-- [x] **Porta de entrada HTTP** — `agent-ingest` com `POST /ingest` e `/alerts/alertmanager` no kustomize **e** no Helm
+- [x] **Porta de entrada HTTP** — `agent-ingest` com `POST /ingest` e `/alerts/alertmanager` (chart Helm, caminho único desde o B-18)
 - [x] Coordenação por arquivos em PVC + polling (ADR 002, Fase 1)
 - [x] Idempotência persistente entre restarts
 - [x] **Lease entre réplicas** — sem ticket duplicado (B-01)

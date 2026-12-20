@@ -93,3 +93,26 @@ class TestHelmChart:
         assert "kind: ServiceMonitor" in render.stdout
         assert "name: agent-ingest" in render.stdout
         assert "kind: Secret" not in render.stdout
+
+    def test_servicemonitor_nao_inclui_ingest(self):
+        """O ingest só tem /health — incluí-lo no selector criaria target down."""
+        tpl = (TEMPLATES / "servicemonitor.yaml").read_text(encoding="utf-8")
+        # strip comentários: o cabecalho CITA agent-ingest para explicar por que
+        # ele fica de fora; o que importa e' o spec.
+        codigo = "\n".join(ln for ln in tpl.splitlines() if not ln.lstrip().startswith("#"))
+        assert "matchExpressions" in codigo
+        assert "component" in codigo
+        assert "ingest" not in codigo, "ingest nao expoe /metrics"
+
+    def test_alertas_da_ferramenta_ligaveis(self):
+        """B-16: PrometheusRule cobre falhas, retry preso e scrape caído."""
+        tpl = (TEMPLATES / "prometheusrule.yaml").read_text(encoding="utf-8")
+        assert "kind: PrometheusRule" in tpl
+        for metrica in (
+            "agent_pipeline_failures_total",
+            "agent_pipeline_retry_pending",
+            "up{job=~",
+        ):
+            assert metrica in tpl, f"alerta sem {metrica}"
+        values = (CHART / "values.yaml").read_text(encoding="utf-8")
+        assert "alerts:" in values

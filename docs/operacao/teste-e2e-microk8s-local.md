@@ -51,9 +51,10 @@ Troque `TAG` por um identificador novo a cada build (ex.: `origem-fix`). Com a t
 
 ## 4. Segredos e configuração
 
-Todas as credenciais vão para o Secret do namespace `agent-system`. No
-kustomize o nome ganha sufixo de hash (`agent-secrets-<hash>`); o CLI
-descobre o nome real sozinho (`--secret auto`, o default). **Nunca cole a chave no chat nem em arquivo versionado.**
+Todas as credenciais vão para o Secret do namespace `agent-system`. Desde o
+B-18 (Helm único) o Secret é sempre `agent-secrets` (`existingSecret` do chart;
+o kustomize, que anexava sufixo de hash, foi removido). O CLI continua com
+`--secret auto` para compatibilidade. **Nunca cole a chave no chat nem em arquivo versionado.**
 Use `read -s` e o CLI, que testa antes de gravar (ver
 [incident-pipeline-cli.md](incident-pipeline-cli.md)):
 
