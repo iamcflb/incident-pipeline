@@ -180,19 +180,23 @@ Meta: 80% nos quatro agentes.
 ### Entregue nesta rodada
 
 - **Validação ponta a ponta no microk8s local** com alertas reais do Alertmanager de HML (`POST /alerts/alertmanager` via `port-forward` somente leitura). Runbook em [operacao/teste-e2e-microk8s-local.md](operacao/teste-e2e-microk8s-local.md).
-- **LLM real via OpenRouter** (`nvidia/nemotron-3-ultra-550b-a55b:free`), com a análise saindo do modelo e não do fallback estático. Resiliência a modelos de raciocínio: `<think>`, cercas ` ```json `, `response_format` com repetição sem o parâmetro (`6c3703b`).
+- **LLM real via OpenRouter**, com a análise saindo do modelo e não do fallback estático. Resiliência a modelos de raciocínio: `<think>`, cercas ` ```json `, `response_format` com repetição sem o parâmetro (`6c3703b`). Modelo em uso desde 2026-12-20: `nvidia/nemotron-3.5-lightning:free` — o `nemotron-3-ultra-550b-a55b:free` passou a retornar HTTP 400 (`DEGRADED function cannot be invoked` no provedor Nvidia), e o switch é por `make`/CLI (`set-llm --model …`), não por edição de manifest.
 - **Origem da análise visível:** campo `origem_analise` em `AnaliseEspecialistaOutput` e `HandoffPayload`, exibido no card como **Origem da análise** (`4079888`).
 - **Prompt SRE:** `solucao_sugerida` separada de `acoes_imediatas`, sem placeholders (`<host>`), sem nomes ou seletores inventados (`488e128`, `4079888`).
 - **Ingest com status dict:** `/api/v2/alerts` do Alertmanager devolve `status` como objeto; normalizado para `firing` (`6e563ca`).
 - **`incident-pipeline-cli`:** `doctor`, `set-llm`, `set-webhook` e `check-sources`, com teste antes de gravar no Secret. Referência em [operacao/incident-pipeline-cli.md](operacao/incident-pipeline-cli.md) (`9e3db4a`).
 
-### Abertos
+### Abertos (atualizado em 2026-12-20)
 
-- **B-13 · Enriquecer a análise com logs do pod.** Hoje o LLM só vê o alerta. Próximo passo: buscar os últimos logs do pod (Loki ou `pods/log` com RBAC read-only e allowlist de namespace) e passar pelo Redator **antes** de enviar ao modelo. Pré-requisito: B-14.
-- **B-14 · Política de dados para LLM externo.** Definir o que pode sair da rede (conteúdo sanitizado do alerta) e se o provedor é aceito. Bloqueia o uso com alertas reais de produção.
-- **B-15 · Timeout explícito no cliente LLM.** Hoje vale o padrão do SDK (10 min). Definir um limite curto (ex.: 60 s) e uma tentativa, para cair no fallback em vez de travar a fila.
-- **B-16 · Monitorar a própria ferramenta.** Alertas no Prometheus sobre `agent_pipeline_failures_total > 0` e `agent_pipeline_retry_pending > 0` por mais de N minutos. Depende de o `ServiceMonitor` estar ativo no cluster alvo.
+- **B-13 · Enriquecer a análise com logs do pod.** Hoje o LLM só vê o alerta. Próximo passo: buscar os últimos logs do pod (Loki ou `pods/log` com RBAC read-only e allowlist de namespace) e passar pelo Redator **antes** de enviar ao modelo. B-14 já está resolvido.
 - **B-17 · Configuração centralizada.** Hoje a configuração se espalha por envs, Secret e values do Helm. Evolução: um `pipeline-config` único (ConfigMap para o não secreto, Secret para credenciais), com o `doctor` rodando também dentro do cluster.
+- **B-20 · `doctor` dentro do cluster** (Job/CronJob de preflight).
+- **B-12 · Cobertura 80%** (medido: shared 87%, redator 72%, triador 58%, especialista 69%, handoff 74%).
+- **B-30 a B-34** — itens do plano de segurança (PII/entropia, guardrails de saída, SSRF, regras `S`, HMAC no webhook).
+
+> **Resolvidos depois de escritos:** B-14 (política de dados — `docs/politica-dados-llm.md`),
+> B-15 (timeout — `LLM_TIMEOUT_SECONDS`), B-16 (alertas da ferramenta),
+> B-19 (ServiceMonitor). Ver a seção "Ciclo v1.0.0" acima.
 
 ### Fora de escopo nesta rodada
 
