@@ -137,7 +137,7 @@ Para entregar no Google Chat ou Discord de verdade, basta preencher a URL no
 Testes e qualidade:
 
 ```bash
-make test-fast     # 371 testes, ~30s
+make test-fast     # 372 testes, ~30s
 make lint && make typecheck
 make e2e           # pipeline real: ingest HTTP -> 4 watchers -> entrega
 ```
@@ -674,7 +674,8 @@ for rota in ('/health', '/metrics'):
 
 ## 📈 Roadmap
 
-Estado real em 2026-12-20: **v1.0.0** (tag `v1.0.0`). 371 testes, CI verde
+Estado real em 2026-12-20: **v1.0.1** (tag `v1.0.1`; a `v1.0.0` é a mesma coisa
+sem o fix do alerta de scrape). 372 testes, CI verde
 (`pytest`, `ruff`, `mypy`, `helm lint`, `e2e`, imagens e tag de release).
 Detalhe priorizado em [docs/backlog.md](docs/backlog.md); o escopo da versão em
 [CHANGELOG.md](CHANGELOG.md) e [docs/release-v1.0.0.md](docs/release-v1.0.0.md).

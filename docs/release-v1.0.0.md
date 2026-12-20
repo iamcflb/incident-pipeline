@@ -3,6 +3,11 @@
 **Tag:** `v1.0.0` · **Data:** 2026-12-20 · **Branch:** `main`
 **Changelog completo:** [CHANGELOG.md](../CHANGELOG.md) · **Pendências:** [backlog.md](backlog.md)
 
+> **Versão atual: `v1.0.1`** (patch, 2026-12-20) — corrige o alerta
+> `IncidentPipelineSemScrape`, cuja expressão casava zero séries (o `job` do
+> alvo é `agent-<componente>`). Nada mais mudou; o conteúdo abaixo vale para a
+> 1.0.1 também. Detalhe em [CHANGELOG.md](../CHANGELOG.md#101--2026-12-20).
+
 Primeira versão estável. O `v1.0.0-beta.1` (2026-12-14) fechou o ciclo
 completo — ingest → redator → triador → especialista → handoff — rodando
 localmente sem credencial. A 1.0.0 fecha o que faltava para chamar de estável:
@@ -187,7 +192,7 @@ com 403 até ativar GitHub Pages em Settings → Pages → Source: GitHub Action
 
 | Check | Resultado |
 |---|---|
-| `make test-fast` (shared + 4 agentes + integração) | **371 passed**, 0 falhas (~26s) |
+| `make test-fast` (shared + 4 agentes + integração) | **372 passed**, 0 falhas (~26s) |
 | `make lint` (ruff por pacote) | 6× `All checks passed` |
 | `make typecheck` (mypy por pacote) | 5× `Success` |
 | `helm lint charts/incident-pipeline` | 0 failed |

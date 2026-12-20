@@ -1,6 +1,7 @@
 # Backlog
 
-Estado em **2026-12-20**: **v1.0.0** (tag `v1.0.0`, `main`). 371 testes, `ruff`
+Estado em **2026-12-20**: **v1.0.1** (tags `v1.0.0` e `v1.0.1`, `main`; a
+1.0.1 é só o fix do alerta de scrape). 372 testes, `ruff`
 e `mypy` verdes, `helm lint` + `helm template`, CI verde e `make e2e` validando
 entrega real. Itens **B-01 a B-11** resolvidos; a rodada da 1.0.0 fechou **B-14,
 B-15, B-16, B-18, B-19, B-21, B-22, B-24, B-25 e B-29**. Seguem abertos **B-12**
