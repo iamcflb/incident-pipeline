@@ -11,6 +11,16 @@ settingsConfigMap: pipeline-settings
 retentionDays: "0"
 lokiUrl: "http://loki.monitoring:3100"
 
+# O PVC do pipeline é declarado FORA do chart, no repo `infra`
+# (`argocd/manifests/agent-system/`), e vinculado por `existingClaim`: com ele o
+# chart não renderiza PVC nenhum. O PVC vivo `incident-pipeline-data` nasceu
+# no release 1.0.0 como `microk8s-hostpath` (antes de o `local-path` voltar a
+# ser o único default — MEM-0021 do `infra`) e guarda o histórico migrado do
+# antigo `agent-data-pvc`; um `helm upgrade` com `existingClaim: ""` tentaria
+# recriá-lo do zero e apagaria o dado (`reclaimPolicy: Delete`).
+storage:
+  existingClaim: incident-pipeline-data
+
 agents:
   especialista:
     usarLlm: true

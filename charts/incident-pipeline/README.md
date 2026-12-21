@@ -3,6 +3,7 @@
 Chart GitOps-ready (Argo CD / Flux) para implantar os quatro micro-agentes com:
 
 - **`existingSecret`** obrigatório para credenciais (nunca cria `Secret` vazio que sobrescreveria SealedSecrets/Vault em sync).
+- **PVC opcional**: `storage.existingClaim` aponta para um PVC gerenciado fora do chart (GitOps); vazio, o chart cria `<release>-data` com `storage.storageClassName`/`storage.size`. No cluster `zoio` o PVC vive no repo `infra` e `values-dev.yaml` define `existingClaim: incident-pipeline-data`.
 - **Least privilege**: `automountServiceAccountToken: false`, sem Roles de leitura de Secrets, Pod Security Standards (`readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`, `seccompProfile: RuntimeDefault`).
 - **Isolamento de volume**: apenas `agent-redator` (e opcionalmente `agent-ingest`) montam `subPath: in`; os demais montam somente `out` e `.state`.
 - **NetworkPolicies** por padrão (default-deny + egress externo restrito a `especialista` e `handoff`).

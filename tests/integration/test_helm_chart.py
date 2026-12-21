@@ -138,3 +138,35 @@ class TestHelmChart:
         for componente in ("redator", "triador", "especialista", "handoff"):
             assert componente in linha, f"seletor do alerta sem {componente}"
         assert "ingest" not in linha, "ingest nao tem /metrics"
+
+    def test_dev_nao_cria_pvc_proprio_usa_existing_claim(self):
+        """O PVC do pipeline e declarado fora do chart no repo `infra`.
+
+        O PVC vivo `incident-pipeline-data` nasceu no release 1.0.0 como
+        `microk8s-hostpath` (antes de o `local-path` voltar a ser o unico
+        default — MEM-0021 do `infra`) e guarda o historico migrado do antigo
+        `agent-data-pvc`. Se o chart voltar a renderizar o PVC (`existingClaim`
+        vazio), o `helm upgrade` tentaria cria-lo do zero e, com
+        `reclaimPolicy: Delete`, o dado ia junto.
+        """
+        values_dev = (CHART / "values-dev.yaml").read_text(encoding="utf-8")
+        assert "existingClaim: incident-pipeline-data" in values_dev
+
+        helm = shutil.which("helm")
+        if not helm:
+            return
+        render = subprocess.run(
+            [helm, "template", "incident-pipeline", str(CHART), "-n", "agent-system",
+             "-f", str(CHART / "values-dev.yaml")],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        assert render.returncode == 0, render.stderr
+        assert "kind: PersistentVolumeClaim" not in render.stdout, (
+            "com storage.existingClaim o chart nao pode renderizar PVC proprio"
+        )
+        assert render.stdout.count("claimName: incident-pipeline-data") >= 5, (
+            "os 4 agentes + ingest precisam montar o PVC existente"
+        )
